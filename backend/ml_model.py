@@ -242,7 +242,10 @@ def _calibrate_prob(p: float) -> float:
 # Models pickled with one numpy/sklearn version cannot be loaded by another.
 # If save=True and the runtime doesn't match the server's .venv, raise so we
 # never silently save incompatible .pkl files again (broke 2026-06-09..06-13).
-_REQUIRED_TRAIN_VERSIONS = {"numpy": "2.2.6", "scikit-learn": "1.7.2"}
+# 2026-12-09: betiq env was rebuilt 2026-11-03 (numpy 2.5.4, sklearn 1.9.1); the
+# global model has been retrained under it since (v46+), so the pin follows the
+# server env.  Pre-11-03 pickles needing 1.7.x: refit (NHL ATS) or shim (imputers).
+_REQUIRED_TRAIN_VERSIONS = {"numpy": "2.5.4", "scikit-learn": "1.9.1"}
 
 def _assert_training_env():
     """Raise RuntimeError if numpy/sklearn don't match the server's .venv."""
@@ -1380,6 +1383,26 @@ def _canonical_sport(sport: str) -> str:
     return _SPORT_TO_CANONICAL.get(sport.lower().strip(), sport)
 
 
+_IMP_PATCH_WARNED: set = set()
+
+
+def _patch_imputer_compat(imp, label: str) -> None:
+    """sklearn compat for SimpleImputers pickled under 1.7.x.
+
+    1.9.x reads `_fill_dtype` in transform(); old pickles lack it, so every
+    transform raised AttributeError (soccer leg scoring failed on every call
+    since the 2026-11-03 env upgrade).  fit() sets it to X.dtype and
+    statistics_ carries that same dtype (float64), so the patch is exact.
+    Refit under current sklearn to retire this.
+    """
+    if hasattr(imp, "statistics_") and not hasattr(imp, "_fill_dtype"):
+        imp._fill_dtype = imp.statistics_.dtype
+        if label not in _IMP_PATCH_WARNED:  # warn once per process, not per leg
+            _IMP_PATCH_WARNED.add(label)
+            log.warning("[imputer-compat] %s imputer pickled under older sklearn; "
+                        "patched _fill_dtype=%s — refit recommended", label, imp._fill_dtype)
+
+
 def _load_ats_submodel(sport: str):
     """
     Load the diagnostic ATS sub-model artifacts for *sport*.
@@ -1402,6 +1425,7 @@ def _load_ats_submodel(sport: str):
     except Exception as _e:
         print(f"[_load_ats_submodel] WARNING: {sport} ATS model load failed ({_e}). Sub-model unavailable.")
         return None
+    _patch_imputer_compat(imp, f"{prefix}_ats")
     return clf, sc, imp, feat_cols
 
 
@@ -1761,6 +1785,7 @@ def _load_soccer_submodel(market: str):
     except Exception as _e:
         print(f"[_load_soccer_submodel] WARNING: soccer {market} model load failed ({_e}).")
         return None
+    _patch_imputer_compat(imp, f"soccer_{market}")
     return clf, imp, sc, feat_cols
 
 
@@ -3715,6 +3740,7 @@ def _load_totals_submodel(sport: str = "MLB"):
     except Exception as _e:
         print(f"[_load_totals_submodel] WARNING: {sport} totals model load failed ({_e}).")
         return None
+    _patch_imputer_compat(imp, f"{prefix}_totals")
     return clf, sc, imp, feat_cols
 
 

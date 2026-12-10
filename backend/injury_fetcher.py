@@ -32,7 +32,7 @@ _ESPN_SPORT_PATHS = {
     "NBA": "basketball/nba",
     "MLB": "baseball/mlb",
     "NHL": "hockey/nhl",
-    "NFL": "americanfootball/nfl",
+    "NFL": "football/nfl",
 }
 
 _ESPN_INJURIES_BASE = "https://site.api.espn.com/apis/site/v2/sports/{sport_path}/injuries"
@@ -116,6 +116,9 @@ def _fetch_espn_injuries(sport: str) -> list[dict]:
                 or team_raw.get("abbreviation")
                 or ""
             )
+        if not team_name:
+            # ESPN moved the name up a level (~2026-11): block = {id, displayName, injuries}
+            team_name = team_block.get("displayName") or team_block.get("name") or ""
         # Log the raw team block once so we can diagnose parsing failures
         if not team_name and not _logged_structure:
             logger.warning("[injury] team name empty for %s — team_block keys: %s, team_raw: %s",

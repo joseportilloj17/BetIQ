@@ -50,9 +50,33 @@ if ! lsof -ti:8000 > /dev/null 2>&1; then
     osascript -e "display notification \"$MSG\" with title \"BetIQ CRITICAL\" sound name \"Sosumi\"" 2>/dev/null
 fi
 
+# ── 2b. Power source — the server dies with the battery ──────────────────
+# 2026-11-29, 12-04 (4 days) and 12-09 outages were all 'Low Power Sleep' at 1%
+# battery: caffeinate -s only holds the machine awake on AC.
+BATT=$(pmset -g batt 2>/dev/null)
+if echo "$BATT" | grep -q "Battery Power"; then
+    PCT=$(echo "$BATT" | grep -o '[0-9]*%' | head -1)
+    MSG="ON BATTERY (${PCT}) — plug in or BetIQ goes down when it dies"
+    echo "[$(date)] $MSG" >> "$LOG"
+    osascript -e "display notification \"$MSG\" with title \"BetIQ POWER\" sound name \"Sosumi\"" 2>/dev/null
+else
+    echo "[$(date)] OK: on AC power" >> "$LOG"
+fi
+
+# ── 3–5. MLB-only shadow checks — gated on MLB season (Apr–Oct) ──────────
+MONTH=$(date +%-m)
+if [ "$MONTH" -lt 4 ] || [ "$MONTH" -gt 10 ]; then
+    echo "[$(date)] MLB off-season — shadow checks skipped" >> "$LOG"
+    COUNT=0; SKIP_MLB=1
+else
+    SKIP_MLB=0
+fi
+
 # ── 3. Shadow dispatch existence check ────────────────────────────────────
+if [ "$SKIP_MLB" -eq 0 ]; then
 COUNT=$(sql_ro "SELECT COUNT(*) FROM mock_bets WHERE source='shadow_negbin' AND game_date='$TODAY';" 2>/dev/null)
 echo "[$(date)] shadow_negbin legs for $TODAY = ${COUNT:-ERROR}" >> "$LOG"
+COUNT=${COUNT:-0}
 
 if [ -z "$COUNT" ] || [ "$COUNT" -eq 0 ]; then
     MSG="ALERT: NegBin shadow dispatch MISSING for $TODAY"
@@ -88,9 +112,11 @@ if [ "$COUNT" -gt 0 ]; then
         echo "[$(date)] WARNING: Bayes fill rate is 0% — cascade failure" >> "$LOG"
     fi
 fi
+fi  # end MLB season gate
 
 # ── 6. Disk space check ──────────────────────────────────────────────────
 FREE_KB=$(df -k / | tail -1 | awk '{print $4}')
+FREE_KB=${FREE_KB:-0}
 FREE_GB=$((FREE_KB / 1048576))
 echo "[$(date)] Free disk space: ${FREE_GB} GB" >> "$LOG"
 

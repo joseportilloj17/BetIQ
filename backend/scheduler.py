@@ -1648,17 +1648,31 @@ def _run_daily_soccer_fetch() -> dict:
     try:
         from soccer_data import fetch_soccer_results, store_soccer_results
         from database import SessionLocal, init_db
+        from sqlalchemy import text as _sa_text
         init_db()
         db = SessionLocal()
         try:
-            results = fetch_soccer_results(yesterday)
-            n = store_soccer_results(results, db)
+            # Catch-up: also fetch any of the last 12 days with no stored rows
+            # (days missed while the server was down/asleep were never filled —
+            # 2026-11-29..12-06 gaps).  Days with genuinely no fixtures re-query,
+            # costing ≤11 extra calls/day.
+            _window = [(date.today() - timedelta(days=k)).isoformat() for k in range(12, 1, -1)]
+            _have = {r[0] for r in db.execute(
+                _sa_text("SELECT DISTINCT date FROM soccer_results WHERE date >= :d"),
+                {"d": _window[0]}).fetchall()}
+            _dates = [d for d in _window if d not in _have] + [yesterday]
+            n = 0
+            per_date = {}
+            for _d in _dates:
+                _res = fetch_soccer_results(_d)
+                per_date[_d] = store_soccer_results(_res, db)
+                n += per_date[_d]
         finally:
             db.close()
-        print(f"[Scheduler] Soccer fetch: date={yesterday}  fixtures={n}")
+        print(f"[Scheduler] Soccer fetch: dates={per_date}  fixtures={n}")
         # Refresh team form for upcoming fixtures so scoring is current
         _run_soccer_form_refresh()
-        return {"date": yesterday, "fixtures_stored": n}
+        return {"date": yesterday, "fixtures_stored": n, "per_date": per_date}
     except Exception as exc:
         print(f"[Scheduler] Soccer fetch error: {exc}")
         return {"date": yesterday, "error": str(exc)}
