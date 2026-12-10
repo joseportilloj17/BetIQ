@@ -277,11 +277,24 @@ def _load_engine_bg():
         logger.warning(f"[nba_lab] Engine unavailable: {e}")
 
 
+_engine_loaded_at = 0.0
+_ENGINE_MAX_AGE_S = 12 * 3600  # reload so game logs re-sync (was once per process)
+
+
 def _get_engine():
-    """Return engine if ready, None if still loading or failed."""
-    global _engine, _engine_loading
+    """Return engine if ready, None if still loading or failed (reloads when >12 h old)."""
+    global _engine, _engine_loading, _engine_loaded_at
+    import time as _t
     with _engine_lock:
+        _stale = (_t.time() - _engine_loaded_at) > _ENGINE_MAX_AGE_S
+        if _engine is not None and _stale and not _engine_loading:
+            if _engine is not False:
+                logger.info("[nba_lab] Engine >12h old — reloading in background")
+            _engine_loaded_at = _t.time()
+            _engine_loading = True
+            threading.Thread(target=_load_engine_bg, daemon=True).start()
         if _engine is None and not _engine_loading:
+            _engine_loaded_at = _t.time()
             # Start background load
             _engine_loading = True
             t = threading.Thread(target=_load_engine_bg, daemon=True)

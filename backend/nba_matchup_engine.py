@@ -2860,11 +2860,12 @@ class NBAMatchupEngine:
                 conn.close()
                 return False
 
-            # Check freshness (24 hours)
+            # Check freshness (12 hours — matches the game-log re-sync guard and the
+            # 12 h singleton reload, so a reload actually picks up new game logs)
             cached_at = meta.get("cached_at", "")
             if cached_at:
                 age = (datetime.utcnow() - datetime.fromisoformat(cached_at)).total_seconds()
-                if age > 86400:  # 24 hours
+                if age > 43200:  # 12 hours
                     conn.close()
                     return False
 

@@ -366,11 +366,19 @@ _NBA_LEAGUE_AVG_PPG = 114.5   # ~2024-25 season average points allowed per game
 
 # ── Matchup engine singleton ─────────────────────────────────────────────────
 _engine = None
+_engine_loaded_at = 0.0
+_ENGINE_MAX_AGE_S = 12 * 3600  # reload so game logs re-sync (was once per process:
+                               # logs froze at 2026-12-02 while the server ran 12-03→12-09)
 
 def _get_engine():
-    """Lazy-load the NBAMatchupEngine (cached, loads once per process)."""
-    global _engine
+    """Lazy-load the NBAMatchupEngine (cached; reloaded when >12 h old)."""
+    global _engine, _engine_loaded_at
+    import time as _t
+    if _engine is not None and (_t.time() - _engine_loaded_at) > _ENGINE_MAX_AGE_S:
+        print("[nba_player_props] Matchup engine >12h old — reloading (game-log re-sync)")
+        _engine = None
     if _engine is None:
+        _engine_loaded_at = _t.time()
         try:
             from nba_matchup_engine import NBAMatchupEngine
             _engine = NBAMatchupEngine(cache=True)  # auto-detects current season
