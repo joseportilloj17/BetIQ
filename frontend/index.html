@@ -11387,15 +11387,16 @@ function renderNflLabTable(keepLimit) {
   const limit = _nflLabLimit;
   for (const r of rows.slice(0, limit)) {
     const edge = r._edge;
-    const dir = (r.consensus_mean || 0) > (r.prop_line || 0) ? 'OVER' : 'UNDER';
-    const dirColor = dir === 'OVER' ? 'var(--green)' : 'var(--red)';
+    const hasProj = r.consensus_mean != null && r.consensus_mean > 0;
+    const dir = !hasProj ? 'NO PROJ' : (r.consensus_mean > (r.prop_line || 0) ? 'OVER' : 'UNDER');
+    const dirColor = !hasProj ? 'var(--muted)' : (dir === 'OVER' ? 'var(--green)' : 'var(--red)');
     html += `<tr style="border-bottom:1px solid var(--border)">
       <td style="padding:5px 8px;font-weight:500">${r.player_name}</td>
       <td style="padding:5px 4px;text-align:center;color:var(--muted)">${r.position}</td>
       <td style="padding:5px 4px;color:var(--muted)">${r.team || ''}${r.opponent ? ' v ' + r.opponent : ''}</td>
       <td style="padding:5px 4px">${statLabel[r.stat_type] || r.stat_type}</td>
-      <td style="padding:5px 4px;text-align:right;font-weight:500">${(r.consensus_mean || 0).toFixed(1)}</td>
-      <td style="padding:5px 4px;text-align:right">${(r.prop_line || 0).toFixed(1)}</td>
+      <td style="padding:5px 4px;text-align:right;font-weight:500">${hasProj ? r.consensus_mean.toFixed(1) : '<span style="color:var(--muted)" title="No forward prediction stored for this player/line yet">—</span>'}</td>
+      <td style="padding:5px 4px;text-align:right">${r.prop_line != null ? r.prop_line.toFixed(1) : '—'}</td>
       <td style="padding:5px 4px;text-align:right">${pctFmt(r.p_over)}${r.p_over_lognormal != null && r.p_over_gamma != null ? '<br><span style="color:var(--muted);font-size:10px">ln ' + pctFmt(r.p_over_lognormal) + '</span>' : ''}</td>
       <td style="padding:5px 4px;text-align:right">${pctFmt(r.devigged_implied)}</td>
       <td style="padding:5px 4px;text-align:right;font-weight:600;color:${edgeColor(edge)}">${edge != null ? (edge > 0 ? '+' : '') + (edge * 100).toFixed(1) + 'pp' : '—'}</td>
