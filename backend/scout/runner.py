@@ -1359,7 +1359,7 @@ def run_daily_scout(engine, db) -> dict:
                 import sqlite3 as _sq
                 _hp = os.path.normpath(os.path.join(
                     os.path.dirname(__file__), "..", "..", "data", "historical.db"))
-                _hc = _sq.connect(_hp, timeout=5)
+                _hc = _sq.connect(_hp, timeout=30)
                 _today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
                 _nfp_today = _hc.execute(
                     "SELECT COUNT(*) FROM nba_forward_preds "
@@ -1370,21 +1370,27 @@ def run_daily_scout(engine, db) -> dict:
                     "WHERE game_date=? AND snapshot_type='pre_tip'",
                     (_today,)).fetchone()[0]
                 _hc.close()
-            except Exception:
-                pass
+            except Exception as _cnt_exc:
+                # Was a silent pass: a lock here read as 0 rows and fired a false
+                # PIPELINE DOWN (12-14..12-17 while rows existed).  Report as unknown.
+                _nfp_today = None
+                logger.warning("[scout.runner] S5-2 forward-pred count query failed: %s", _cnt_exc)
+                print(f"[scout.runner] S5-2 forward-pred count query failed: {_cnt_exc}")
             print(f"[scout.runner] S5-2: {_nfp_today} scout + {_nfp_pretip} "
                   f"pre_tip forward preds for {len(nba_games)} games")
         # Dedicated pipeline_health entry: rows = actual forward preds written
         try:
             from pipeline_health import record_run as _rec_nfp
             _rec_nfp("nba_forward_preds",
-                     rows_written=_nfp_today,
-                     errors=0 if _nfp_today > 0 else 1,
-                     error_details=(f"{len(nba_games)} games but 0 forward preds"
+                     rows_written=_nfp_today or 0,
+                     errors=0 if (_nfp_today or 0) > 0 else 1,
+                     error_details=("forward-pred count query failed (rows unknown)"
+                                    if _nfp_today is None else
+                                    f"{len(nba_games)} games but 0 forward preds"
                                     if nba_games and _nfp_today == 0 else None),
                      games_exist=len(nba_games) > 0)
-        except Exception:
-            pass
+        except Exception as _ph_exc:
+            logger.warning("[scout.runner] nba_forward_preds pipeline_health record failed: %s", _ph_exc)
         # Record NBA scout health
         try:
             from pipeline_health import record_run
