@@ -71,3 +71,7 @@ Low market totals (e.g. 35.5) usually already price it — check before adding.
 5. Compare rungs by P × price; e.g. Hutchinson W16: O1.5 @1.22 ≈ −2% vs O2.5 @1.59 ≈ −7% (middle
    inputs) — both pass unless Tank Dell is out (then O2.5 +11%, O1.5 +7%).
 6. SGP only from individually ≥breakeven legs; fair odds = 1/copula joint.
+7. **Milestone vs alt line:** "X+ receptions/yards" milestone markets settle identically to Over (X−0.5)
+   but are often priced slightly better (user-observed on FanDuel; the Odds API feed only shows the
+   alt-line price). Always check both and take the better price — the P is the same, only breakeven moves.
+   E.g. Hutchinson 2+ rec, P≈81%: breakeven price 1.24 (−420); +EV from ~1.25; at 1.30 it beats O2.5 @1.59.
