@@ -1989,14 +1989,18 @@ def grade_forward_predictions(season: int, week: int) -> dict:
     graded = 0
     results = []
 
+    skipped_no_player = 0   # not in Sleeper actuals: DNP/inactive (void) or name mismatch
+    skipped_no_stat = 0
     for pred in preds:
         norm_name = _normalize_player_name(pred["player_name"])
         actual_stats = actuals.get(norm_name)
         if not actual_stats:
+            skipped_no_player += 1
             continue
 
         actual_val = actual_stats.get(pred["stat_type"])
         if actual_val is None:
+            skipped_no_stat += 1
             continue
 
         line = pred["prop_line"]
@@ -2049,6 +2053,12 @@ def grade_forward_predictions(season: int, week: int) -> dict:
 
     conn.commit()
     conn.close()
+
+    if skipped_no_player or skipped_no_stat:
+        logger.warning("[Grade] %d W%d: skipped %d preds (player not in actuals — DNP or name mismatch), "
+                       "%d (stat missing for a player who appeared)", season, week,
+                       skipped_no_player, skipped_no_stat)
+        print(f"[Grade] {season} W{week}: skipped {skipped_no_player} (no player) + {skipped_no_stat} (no stat)")
 
     if not results:
         return {"graded": 0, "error": "No matchable actuals"}
@@ -2677,11 +2687,20 @@ def _fetch_sleeper_actuals(season: int, week: int) -> dict:
         if position not in ("QB", "RB", "WR", "TE"):
             continue
 
+        # Sleeper omits a stat key when its value is 0 (e.g. a TE with 1 target
+        # and 0 catches has no "rec"/"rec_yd").  If the player appeared in the
+        # game, a missing key means 0 — NOT unknown.  Treating it as unknown
+        # silently dropped every shut-out game from grading and biased all NFL
+        # graded metrics toward overs (found 2026-12-23: ~17% of main lines
+        # ungraded, 58% of them zero-stat games).
+        played = (stats_raw.get("gp") or 0) > 0 or (stats_raw.get("off_snp") or 0) > 0
         normalized = {}
         for sleeper_key, canonical_key in _SLEEPER_FIELD_MAP.items():
             val = stats_raw.get(sleeper_key)
             if val is not None:
                 normalized[canonical_key] = float(val)
+            elif played:
+                normalized[canonical_key] = 0.0
 
         if normalized:
             actuals[_normalize_player_name(full_name)] = normalized

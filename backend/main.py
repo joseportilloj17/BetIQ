@@ -7014,6 +7014,21 @@ def nfl_pipeline_status():
     return _NFL_PIPELINE_STATUS
 
 
+@app.post("/api/nfl/grade")
+def nfl_grade_week(week: int, season: int = 2026):
+    """Grade still-ungraded fantasy_forward_preds rows for one week, inside the server
+    (single-writer).  Only fills rows where actual_value IS NULL — already-graded rows
+    are untouched.  Added 2026-12-23 to back-fill rows silently skipped before the
+    Sleeper zero-stat fix (OPS-38)."""
+    import fantasy_projections as fp
+    try:
+        r = fp.grade_forward_predictions(season, week)
+    except Exception as exc:
+        logging.getLogger("NFLGrade").error("[NFLGrade] %s W%s failed: %s", season, week, exc, exc_info=True)
+        return {"error": str(exc)}
+    return {k: r.get(k) for k in ("season", "week", "graded", "resolved", "pushes", "overall", "error")}
+
+
 @app.get("/api/nfl/odds-history/status")
 def nfl_odds_history_status():
     import nfl_odds_history as noh
