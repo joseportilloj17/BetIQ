@@ -410,7 +410,7 @@ def active_backs(team: str, season: int, week: int) -> tuple[list[dict], list[st
     dep = pd.read_parquet(os.path.join(_DIR, f"depth_{season}.parquet"))
     dep = dep[(dep.team == team) & (dep.pos_abb == "RB")]
     dep["dt"] = pd.to_datetime(dep.dt, utc=True)
-    dep = dep[dep.dt == dep.dt.max()].sort_values("pos_rank").drop_duplicates("gsis_id")
+    dep = dep[dep.dt == dep.dt.max()].sort_values("pos_rank").drop_duplicates("player_name")
     inj = _injuries()
     bad = {"Out", "IR", "Doubtful", "PUP", "Suspended", "NFI"}
     pgm = c["pgm"]
