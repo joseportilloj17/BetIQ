@@ -32,7 +32,10 @@ Apply to every slate; update this file when evidence changes.
   replacement; low-share depth player gains most; existing 20%+ options gain ~0) but **priced** — books
   re-post lines after news. Edge would require betting before the line moves (needs pre/post-news snapshots).
 - **Slot matchup** (slot WR vs slot-funnel D, short-middle proxy): null both seasons.
-- **Run-scheme matchup** (zone/gap proxy via run_gap): untestable at current N.
+- **Run-scheme matchup** (zone/gap proxy via run_gap): untestable at current N. O-line yards-before-contact
+  and O-line × D-line run-direction matchups add nothing to ypc (2021–26, p=0.43 / 0.37).
+- **Our own rush model's P(over)** (NFL-RUSH): worse than the market on carries and rush yds in the 2026
+  holdout. Use it to explain volume/game script and for longest-rush probabilities, not to bet against lines.
 - **Trailing usage trend** (target/snap/carry share): priced.
 
 ## 3. Reading projections (Sleeper/ESPN consensus)
@@ -43,6 +46,19 @@ Apply to every slate; update this file when evidence changes.
 - Projections lag role changes by 1–3 weeks (Hutchinson: 2.3/1.8/2.5/2.3 projected vs 4/6/4 actual).
 - **QB pass-yds model P(over) is uncalibrated** (OPS-39): 97% vs 50% market is not an edge.
 - No slot/route/scheme inputs in the model; team-level tendency multipliers only.
+
+## 3b. Rushing (our model, `GET /api/nfl/rush`)
+- **Carries** = team RB carries (by quarter) × share. Share = recent carry share **including games a back
+  played but got no carries**, renormalised over active backs. The best single input, even when the lead back
+  is out (tested on 112 such games), but error doubles in those games → wider ranges.
+- **Game script:** Q4 RB carries ≈3.5 when trailing by 10+ vs ≈8 when leading by 10+; Q1–Q2 barely move.
+  The spread itself is worth only ~0.1 RB carries per point before kickoff.
+- **YPC drivers:** back's own history (shrunk ~50%), defence yards before contact allowed (+0.22/yd),
+  yards after contact allowed (+0.31/yd), defence results where this offence runs. Per-game ypc is mostly noise.
+- **Longest rush:** P(≥10/20/30) is calibrated (2026 holdout) — fair price for longest-rush lines = 1/P.
+- For a carries point estimate, **average ours with Sleeper** (MAE 2.93 vs 3.12/2.99).
+- Candidates only (not validated): rush-attempt unders generally (+9.1%, 1 season), rush-yds unders where
+  our P is ≥10pp below market (+12.3%, CI spans 0).
 
 ## 4. Weather (model has none — apply by hand at half weight)
 2021–25 outdoor games vs total-implied passing (N=777):

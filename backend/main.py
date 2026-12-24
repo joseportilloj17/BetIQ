@@ -7055,6 +7055,33 @@ def nfl_quarters_status():
     return nq.STATUS
 
 
+@app.get("/api/nfl/rush")
+def nfl_rush(home: str, away: str, spread: float, total: Optional[float] = None, season: int = 2026,
+             week: int = 0, wind: Optional[float] = None):
+    """BetIQ's own RB carries / rush yds / longest-rush projection. spread = expected HOME margin.
+    Holdout 2026: carries ~Sleeper, longest rush calibrated, P(over) NOT better than market (see OPEN_ITEMS NFL-RUSH)."""
+    import nfl_rush_model as nr
+    res = nr.project_game(home, away, spread, total, season, week, wind_mph=wind)
+    lines = nr.market_lines(home, away)
+    nr.ladder(res, lines)
+    res["lines_fetched_at"] = lines.get("_fetched_at")
+    res["validation"] = ("2026 holdout (fit<=2025): carries MAE 3.12 vs Sleeper 2.99 (blend 2.93); P(longest>=X) calibrated; "
+                         "P(over) vs market: Brier worse (0.289 vs 0.249 carries, 0.263 vs 0.250 yds) - not a betting signal")
+    return nr.strip_arrays(res)
+
+
+@app.post("/api/nfl/rush/rebuild")
+def nfl_rush_rebuild(refresh: bool = True):
+    import nfl_rush_model as nr
+    return nr.start_rebuild(refresh)
+
+
+@app.get("/api/nfl/rush/status")
+def nfl_rush_status():
+    import nfl_rush_model as nr
+    return nr.status()
+
+
 @app.get("/api/nfl/odds-history/status")
 def nfl_odds_history_status():
     import nfl_odds_history as noh
