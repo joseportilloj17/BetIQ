@@ -427,7 +427,7 @@ def active_backs(team: str, season: int, week: int) -> tuple[list[dict], list[st
         if st:
             notes.append(f"{d.player_name} listed {st}")
         listed.append({"id": d.gsis_id, "name": d.player_name, "depth": int(d.pos_rank), "recent": rc.get(d.gsis_id, 0)})
-    ids = {x["id"] for x in listed}
+    ids = {x["id"] for x in listed} | set(dep.gsis_id)  # listed or already excluded
     for pid, n in rc.items():
         if pid in ids or n <= 0:
             continue
