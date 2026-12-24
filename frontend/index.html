@@ -11565,11 +11565,102 @@ function renderNflGames() {
         <td style="padding:4px;text-align:right">${flag}</td></tr>`;
       lastMk = mk;
     }
-    h += '</tbody></table></div>';
+    h += '</tbody></table>';
+    const fid = String(g.fixture_id);
+    h += `<div style="margin-top:8px"><button class="btn btn-ghost btn-sm" onclick="nflqToggle('${fid}')">${_nflqOpen.has(fid) ? '▾' : '▸'} Quarters &amp; player splits</button>
+      <div id="nflq-${fid}"></div></div></div>`;
   }
   h += '</div>';
   if (!nCards) h += '<span style="color:var(--muted);font-size:13px">No games match the current filters.</span>';
   el.innerHTML = h;
+  for (const fid of _nflqOpen) renderNflQuarters(fid);
+}
+
+// ── NFL Games & Edges: quarter-by-quarter expand panel ────────────────────────
+var _nflqOpen = new Set();
+var _nflqData = {};
+var _nflqUi = {};
+function _nflqGame(fid) { return (_nflGamesData?.games || []).find(x => String(x.fixture_id) === String(fid)); }
+async function nflqToggle(fid) {
+  if (_nflqOpen.has(fid)) { _nflqOpen.delete(fid); renderNflGames(); return; }
+  _nflqOpen.add(fid);
+  renderNflGames();
+  if (_nflqData[fid]) return;
+  const g = _nflqGame(fid);
+  if (!g) return;
+  const hp = g.spread?.sides?.[g.home]?.point;
+  const tot = g.total?.sides?.Over?.point;
+  const q = new URLSearchParams({ home: g.home, away: g.away });
+  if (hp != null) q.set('spread', String(-hp));   // expected home margin = − home sportsbook line
+  if (tot != null) q.set('total', String(tot));
+  const box = document.getElementById('nflq-' + fid);
+  if (box) box.innerHTML = '<div class="loading" style="font-size:11px">Loading quarter splits…</div>';
+  _nflqData[fid] = await apiFetch('/api/nfl/quarters?' + q);
+  renderNflQuarters(fid);
+}
+function nflqSet(fid, key, val) { _nflqUi[fid] = { ...(_nflqUi[fid] || {}), [key]: val }; if (key !== 'player') _nflqUi[fid].player = 'all'; renderNflQuarters(fid); }
+function renderNflQuarters(fid) {
+  const box = document.getElementById('nflq-' + fid);
+  const d = _nflqData[fid];
+  if (!box) return;
+  if (!d) { box.innerHTML = '<div class="loading" style="font-size:11px">Loading quarter splits…</div>'; return; }
+  if (d.error) { box.innerHTML = `<div style="font-size:11px;color:var(--red)">${d.error}</div>`; return; }
+  const ui = _nflqUi[fid] || {};
+  const pct = v => v == null ? '—' : (v * 100).toFixed(0) + '%';
+  const sg = v => v == null ? '—' : (v > 0 ? '+' : '') + Number(v).toFixed(1);
+  const th = 'style="text-align:right;padding:3px 4px"', thl = 'style="text-align:left;padding:3px 4px"';
+  const td = 'style="text-align:right;padding:3px 4px"', tdl = 'style="text-align:left;padding:3px 4px"';
+  const H = d.home, A = d.away;
+  let h = '<div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--border);font-size:11px">';
+  // 1) market-anchored period table
+  if (d.periods && d.periods.length) {
+    const bt = d.backtest || {};
+    const btTxt = ['Q1', 'Q2', 'Q3', 'Q4'].map(q => bt[q] ? `${q} ${bt[q].brier_model} vs ${bt[q].brier_base_rate}` : '').filter(Boolean).join(' · ');
+    h += `<div style="color:var(--muted);margin-bottom:4px"><b style="color:var(--text)">NFL · quarter projection</b> · anchored to full-game market (${H} ${sg(d.spread_home)} exp. margin, total ${d.total ?? '—'}) · ${d.n_neighbor_games} historical games (2021–26) with spread ±1.5 / total ±3.5 · points scaled ×${d.periods[0]?.scale_to_market_total ?? 1} to the market total</div>
+      <table style="width:100%;border-collapse:collapse;font-size:11px"><thead><tr style="color:var(--muted);font-size:10px;text-transform:uppercase">
+      <th ${thl}>Period</th><th ${th}>${A}</th><th ${th}>${H}</th><th ${th}>Total</th><th ${th}>${H} margin</th><th ${th}>P ${A}</th><th ${th}>P tie</th><th ${th}>P ${H}</th><th ${th}>Fair tot</th><th ${th}>N</th></tr></thead><tbody>`;
+    for (const p of d.periods) {
+      if (p.p_home == null) { h += `<tr><td ${tdl}>${p.period}</td><td colspan="9" ${tdl} style="color:var(--muted)">insufficient neighbours (N=${p.n})</td></tr>`; continue; }
+      h += `<tr style="border-top:1px solid var(--border)"><td ${tdl}><b>${p.period}</b></td><td ${td}>${p.proj_away}</td><td ${td}>${p.proj_home}</td><td ${td}>${p.proj_total}</td><td ${td}>${sg(p.home_margin)}</td>
+        <td ${td}>${pct(p.p_away)}</td><td ${td}>${pct(p.p_tie)}</td><td ${td}>${pct(p.p_home)}</td><td ${td}>${Number(p.fair_total).toFixed(1)}</td><td ${td} style="color:var(--muted)">${p.n}</td></tr>`;
+    }
+    h += `</tbody></table><div style="color:var(--muted);margin:4px 0 10px">Holdout Brier for P(home wins quarter), trained 2021–24, tested 2025–26 (model vs base rate, lower is better): ${btTxt || 'n/a'}. Q1 is not better than the base rate — treat Q1 sides as a coin-flip-plus-ties. Quarter ties are common; a quarter-spread −0.5 bet needs P(win), not P(win)+P(tie).</div>`;
+  } else if (d.note) h += `<div style="color:var(--muted);margin-bottom:8px">${d.note}</div>`;
+  // 2) team quarter history
+  h += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">';
+  for (const t of [A, H]) {
+    const rows = d.history?.[t] || [];
+    h += `<div><div style="color:var(--muted);margin-bottom:2px"><b style="color:var(--text)">${t}</b> · ${d.season} REG by quarter (history only, not used in probabilities)</div>
+      <table style="width:100%;border-collapse:collapse"><thead><tr style="color:var(--muted);font-size:10px"><th ${thl}>Q</th><th ${th}>PF</th><th ${th}>PA</th><th ${th}>W-T-L</th><th ${th}>N</th></tr></thead><tbody>`;
+    for (const r of rows) h += `<tr><td ${tdl}>${r.period}</td><td ${td}>${r.pf}</td><td ${td}>${r.pa}</td><td ${td}>${r.w}-${r.t}-${r.l}</td><td ${td} style="color:var(--muted)">${r.games}</td></tr>`;
+    h += '</tbody></table></div>';
+  }
+  h += '</div>';
+  // 3) player progression with toggles
+  const team = ui.team || 'all', pos = ui.pos || 'all', stat = ui.stat || 'all', player = ui.player || 'all';
+  let P = (d.players || []).filter(r => (team === 'all' || r.team === team) && (pos === 'all' || r.position === pos) && (stat === 'all' || r.stat === stat));
+  const names = [...new Set(P.map(r => r.player))].sort();
+  if (player !== 'all') P = P.filter(r => r.player === player);
+  P.sort((a, b) => (b.projection ?? b.season_avg) - (a.projection ?? a.season_avg));
+  const sel = (key, val, opts) => `<select onchange="nflqSet('${fid}','${key}',this.value)" style="background:var(--surface2);border:1px solid var(--border);color:var(--text);padding:3px 6px;border-radius:6px;font-size:11px">${opts.map(([v, l]) => `<option value="${v}"${v === val ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+  h += `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:4px"><b>Player quarter progression</b>
+    ${sel('team', team, [['all', 'Both teams'], [A, A], [H, H]])}
+    ${sel('pos', pos, [['all', 'All pos'], ['QB', 'QB'], ['RB', 'RB'], ['WR', 'WR'], ['TE', 'TE']])}
+    ${sel('stat', stat, [['all', 'All stats'], ['pass_yds', 'Pass yds'], ['rush_yds', 'Rush yds'], ['rec_yds', 'Rec yds'], ['receptions', 'Receptions']])}
+    ${sel('player', player, [['all', 'All players'], ...names.map(n => [n, n])])}</div>
+    <div style="color:var(--muted);margin-bottom:4px">${d.season} season-to-date per-game average by quarter; share = quarter split shrunk toward the position-level split (8-game prior); projection = W${d.projection_week ?? '?'} consensus × share (no weather adjustment). N = games.</div>
+    <table style="width:100%;border-collapse:collapse;font-size:11px"><thead><tr style="color:var(--muted);font-size:10px;text-transform:uppercase">
+    <th ${thl}>Player</th><th ${thl}>Stat</th><th ${th}>Q1</th><th ${th}>Q2</th><th ${th}>Q3</th><th ${th}>Q4</th><th ${th}>By half</th><th ${th}>Proj → by Q</th><th ${th}>N</th></tr></thead><tbody>`;
+  const sl = { pass_yds: 'Pass yds', rush_yds: 'Rush yds', rec_yds: 'Rec yds', receptions: 'Rec' };
+  for (const r of P.slice(0, 60)) {
+    const qv = i => `${r.avg[i]}<span style="color:var(--muted);font-size:9px"> ${pct(r.share[i])}</span>`;
+    const proj = r.projection != null ? `<b>${r.projection}</b> <span style="color:var(--muted)">→ ${r.proj_by_q.join(' / ')}</span>` : '<span style="color:var(--muted)">no line</span>';
+    h += `<tr style="border-top:1px solid var(--border)"><td ${tdl}>${r.player} <span style="color:var(--muted);font-size:9px">${r.position || ''} ${r.team}</span></td><td ${tdl}>${sl[r.stat] || r.stat}</td>
+      <td ${td}>${qv(0)}</td><td ${td}>${qv(1)}</td><td ${td}>${qv(2)}</td><td ${td}>${qv(3)}</td><td ${td}>${pct(r.cum_share[1])} / ${pct(1 - r.cum_share[1])}</td><td ${td}>${proj}</td><td ${td} style="color:var(--muted)">${r.games}</td></tr>`;
+  }
+  if (!P.length) h += `<tr><td colspan="9" ${tdl} style="color:var(--muted)">No players match.</td></tr>`;
+  h += `</tbody></table><div style="color:var(--muted);margin-top:4px">Tables built ${d.meta?.built_at?.slice(0, 16) || '—'} UTC from nflverse play-by-play (${(d.meta?.seasons || []).join(', ')}).</div></div>`;
+  box.innerHTML = h;
 }
 
 // ── NFL Performance (week-over-week) ─────────────────────────────────────────

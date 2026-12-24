@@ -7029,6 +7029,32 @@ def nfl_grade_week(week: int, season: int = 2026):
     return {k: r.get(k) for k in ("season", "week", "graded", "resolved", "pushes", "overall", "error")}
 
 
+@app.get("/api/nfl/quarters")
+def nfl_quarters_view(home: str, away: str, spread: Optional[float] = None, total: Optional[float] = None,
+                      season: int = 2026, week: Optional[int] = None):
+    """Quarter-by-quarter splits for one game: market-anchored quarter probabilities,
+    team quarter history, per-player quarter progression.  `spread` = expected home
+    margin (positive = home favoured), i.e. the negative of the home sportsbook line."""
+    import nfl_quarters as nq
+    try:
+        return nq.game_view(home, away, spread=spread, total=total, season=season, week=week)
+    except Exception as exc:
+        logging.getLogger("NFLQuarters").error("[NFLQuarters] view failed: %s", exc, exc_info=True)
+        return {"error": str(exc)}
+
+
+@app.post("/api/nfl/quarters/rebuild")
+def nfl_quarters_rebuild():
+    import nfl_quarters as nq
+    return nq.start_rebuild()
+
+
+@app.get("/api/nfl/quarters/status")
+def nfl_quarters_status():
+    import nfl_quarters as nq
+    return nq.STATUS
+
+
 @app.get("/api/nfl/odds-history/status")
 def nfl_odds_history_status():
     import nfl_odds_history as noh
