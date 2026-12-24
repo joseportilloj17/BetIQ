@@ -11648,13 +11648,13 @@ function renderNflQuarters(fid) {
     ${sel('pos', pos, [['all', 'All pos'], ['QB', 'QB'], ['RB', 'RB'], ['WR', 'WR'], ['TE', 'TE']])}
     ${sel('stat', stat, [['all', 'All stats'], ['pass_yds', 'Pass yds'], ['rush_yds', 'Rush yds'], ['rec_yds', 'Rec yds'], ['receptions', 'Receptions']])}
     ${sel('player', player, [['all', 'All players'], ...names.map(n => [n, n])])}</div>
-    <div style="color:var(--muted);margin-bottom:4px">${d.season} season-to-date per-game average by quarter; share = quarter split shrunk toward the position-level split (8-game prior); projection = W${d.projection_week ?? '?'} consensus × share (no weather adjustment). N = games.</div>
+    <div style="color:var(--muted);margin-bottom:4px"><b>Q1–Q4 = ${d.season} season average per game (history, all games incl. different roles)</b> — sums to the season average, not this week. <b>This week</b> = W${d.projection_week ?? '?'} projection (Sleeper/ESPN consensus; receptions = Sleeper only) split by the quarter share (shrunk toward position split, 8-game prior) — this is the number that matches Player Props. For betting, the market line is the anchor; the projection is not a validated edge. No weather or slot/scheme matchup terms. N = games.</div>
     <table style="width:100%;border-collapse:collapse;font-size:11px"><thead><tr style="color:var(--muted);font-size:10px;text-transform:uppercase">
-    <th ${thl}>Player</th><th ${thl}>Stat</th><th ${th}>Q1</th><th ${th}>Q2</th><th ${th}>Q3</th><th ${th}>Q4</th><th ${th}>By half</th><th ${th}>Proj → by Q</th><th ${th}>N</th></tr></thead><tbody>`;
+    <th ${thl}>Player</th><th ${thl}>Stat</th><th ${th}>Q1</th><th ${th}>Q2</th><th ${th}>Q3</th><th ${th}>Q4</th><th ${th}>By half</th><th ${th}>This week: proj (line) → Q1/Q2/Q3/Q4</th><th ${th}>N</th></tr></thead><tbody>`;
   const sl = { pass_yds: 'Pass yds', rush_yds: 'Rush yds', rec_yds: 'Rec yds', receptions: 'Rec' };
   for (const r of P.slice(0, 60)) {
     const qv = i => `${r.avg[i]}<span style="color:var(--muted);font-size:9px"> ${pct(r.share[i])}</span>`;
-    const proj = r.projection != null ? `<b>${r.projection}</b> <span style="color:var(--muted)">→ ${r.proj_by_q.join(' / ')}</span>` : '<span style="color:var(--muted)">no line</span>';
+    const proj = r.projection != null ? `<b>${r.projection}</b>${r.line != null ? ` <span style="color:var(--muted)">(line ${r.line}${r.mkt_over != null ? ', mkt O ' + pct(r.mkt_over) : ''})</span>` : ''}${r.n_sources === 1 ? ' <span title="single projection source" style="color:var(--amber);font-size:9px">1src</span>' : ''} <span style="color:var(--muted)">→ ${r.proj_by_q.join(' / ')}</span>` : '<span style="color:var(--muted)">no line</span>';
     h += `<tr style="border-top:1px solid var(--border)"><td ${tdl}>${r.player} <span style="color:var(--muted);font-size:9px">${r.position || ''} ${r.team}</span></td><td ${tdl}>${sl[r.stat] || r.stat}</td>
       <td ${td}>${qv(0)}</td><td ${td}>${qv(1)}</td><td ${td}>${qv(2)}</td><td ${td}>${qv(3)}</td><td ${td}>${pct(r.cum_share[1])} / ${pct(1 - r.cum_share[1])}</td><td ${td}>${proj}</td><td ${td} style="color:var(--muted)">${r.games}</td></tr>`;
   }

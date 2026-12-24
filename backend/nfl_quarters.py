@@ -271,7 +271,8 @@ def _player_splits(pq, teams, season, projections):
             if pr is not None:
                 share = (n_games * share + _PRIOR_GAMES * pr) / (n_games + _PRIOR_GAMES)
             avg = (per_q / n_games).values
-            proj = projections.get((name, s))
+            pj = projections.get((name, s))
+            proj = pj["proj"] if pj else None
             rec = {"player": name, "team": team, "position": pos, "stat": s, "games": n_games,
                    "avg": [round(float(v), 1) for v in avg], "season_avg": round(float(tot / n_games), 1),
                    "share": [round(float(v), 3) for v in share],
@@ -279,6 +280,10 @@ def _player_splits(pq, teams, season, projections):
             if proj is not None:
                 rec["projection"] = round(float(proj), 1)
                 rec["proj_by_q"] = [round(float(proj * v), 1) for v in share]
+                rec["n_sources"] = pj.get("n_sources")
+                if pj.get("line") is not None:
+                    rec["line"] = pj["line"]
+                    rec["mkt_over"] = None if pj.get("mkt") is None else round(float(pj["mkt"]), 3)
             out.append(rec)
     return out
 
@@ -306,11 +311,13 @@ def game_view(home: str, away: str, spread: float | None = None, total: float | 
         db = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "historical.db"))
         con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=30)
         wk = week or con.execute("SELECT MAX(week) FROM fantasy_forward_preds WHERE season=?", (season,)).fetchone()[0]
-        for n, s, v in con.execute("""SELECT player_name, stat_type, AVG(consensus_mean) FROM fantasy_forward_preds
+        # latest main-line row per player×stat (projection, line, no-vig market P(over))
+        for n, s, v, line, mkt, ns in con.execute("""SELECT player_name, stat_type, consensus_mean, prop_line, devigged_implied, n_sources
+                                      FROM fantasy_forward_preds
                                       WHERE season=? AND week=? AND team IN (?,?) AND line_depth='main'
-                                      GROUP BY player_name, stat_type""", (season, wk, home, away)):
+                                      ORDER BY created_at""", (season, wk, home, away)):
             if v is not None:
-                projections[(n, s)] = v
+                projections[(n, s)] = {"proj": v, "line": line, "mkt": mkt, "n_sources": ns}
         con.close()
         out["projection_week"] = wk
     except Exception as exc:
