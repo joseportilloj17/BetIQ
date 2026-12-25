@@ -57,10 +57,10 @@ Apply to every slate; update this file when evidence changes.
   yards after contact allowed (+0.31/yd), defence results where this offence runs. Per-game ypc is mostly noise.
 - **Longest rush:** P(≥10/20/30) is calibrated (2026 holdout) — fair price for longest-rush lines = 1/P.
 - For a carries point estimate, **average ours with Sleeper** (MAE 2.93 vs 3.12/2.99).
-- Candidates only (not validated): rush-attempt unders generally (+9.1%, 1 season), rush-yds unders where
-  our P is ≥10pp below market (+12.3%, CI spans 0).
+- **Dead (2025 re-test, 2026-12-25):** rush-attempt unders (2025 ROI −0.4%, N=1,224) and rush-yds unders where
+  our P is ≥10pp below market (2025 −1.3%, no better than other unders). Do not bet either.
 
-## 4. Weather (model has none — apply by hand at half weight)
+## 4. Weather (player model applies rain/snow by forecast precip prob since 2026-12-24; wind still by hand at half weight)
 2021–25 outdoor games vs total-implied passing (N=777):
 rain −31 combined pass yds (se 16, N=50; points −3.6 vs total); temp ≤32°F −23; sustained wind
 12–15 mph ≈ 0; 15–19 mph −44 (se 14); 19+ −58. Use **sustained** wind, not gusts.
