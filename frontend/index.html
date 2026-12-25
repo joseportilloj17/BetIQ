@@ -16469,9 +16469,9 @@ function _mdFull(md) {
   const lines = _esc(md).split('\n'); let out = [], tbl = null;
   const flush = () => { if (tbl) { out.push('<div class="table-wrap"><table style="font-size:12px;margin:6px 0">' + tbl.join('') + '</table></div>'); tbl = null; } };
   for (const ln of lines) {
-    if (/^\|/.test(ln)) {
-      if (/^\|[-| ]+\|$/.test(ln)) continue;
-      const cells = ln.replace(/^\||\|$/g,'').split('|').map(c => _mdInline(c.trim()));
+    if (/^\s*\|/.test(ln)) {
+      if (/^\s*\|[-| ]+\|\s*$/.test(ln)) continue;
+      const cells = ln.trim().replace(/^\||\|$/g,'').split('|').map(c => _mdInline(c.trim()));
       if (!tbl) { tbl = ['<tr>' + cells.map(c => `<th style="text-align:left;padding:2px 8px">${c}</th>`).join('') + '</tr>']; }
       else tbl.push('<tr>' + cells.map(c => `<td style="padding:2px 8px">${c}</td>`).join('') + '</tr>');
       continue;
