@@ -590,6 +590,19 @@ def attach_lines(res: dict, lines: dict) -> dict:
     return res
 
 
+def _clean(o, path="", bad=None):
+    """Replace NaN/inf with None (JSON-safe) and record where they occurred."""
+    if isinstance(o, dict):
+        return {k: _clean(v, f"{path}.{k}", bad) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_clean(v, f"{path}[{i}]", bad) for i, v in enumerate(o)]
+    if isinstance(o, (float, np.floating)) and not np.isfinite(o):
+        if bad is not None:
+            bad.append(path)
+        return None
+    return o
+
+
 def strip(res: dict) -> dict:
     for t in res["teams"].values():
         t["pass"].pop("_A", None)
@@ -603,6 +616,11 @@ def strip(res: dict) -> dict:
         for p_ in t["rush"]["players"]:
             for kk in [x for x in p_ if x.startswith("_")]:
                 p_.pop(kk)
+    bad: list = []
+    res = _clean(res, "", bad)
+    if bad:
+        logger.warning("nfl_player: non-finite values nulled in %s@%s: %s", res.get("away"), res.get("home"), bad[:10])
+        res["nan_fields"] = bad[:20]
     return res
 
 
