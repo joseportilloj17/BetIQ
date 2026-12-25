@@ -5329,6 +5329,43 @@ def _loop(interval_mins: int, auto_retrain: bool):
         except Exception as _exc:
             print(f"[Scheduler] ERROR in pre-kickoff refresh: {_exc}")
 
+        # NFL own-model weekly rebuild (nfl_quarters + nfl_rush_model + nfl_player_model).
+        # Tue/Wed ≥06:00 CT in season; nflverse posts last week's pbp Mon night/Tue.  Runs in a
+        # thread (≈3-5 min of downloads).  Alerts when the rebuild fails or the pbp week did not
+        # advance by Wednesday (stale inputs → stale projections).
+        try:
+            ct_nb = _now_ct()
+            if (ct_nb.month >= 9 or ct_nb.month <= 1) and ct_nb.weekday() in (1, 2) and ct_nb.hour >= 6:
+                _nb_key = f"nfl_model_rebuild_{today_ct}"
+                if not _scheduler_state.get(_nb_key) and not _scheduler_state.get("nfl_model_rebuild_done_week") == ct_nb.isocalendar()[1]:
+                    _scheduler_state[_nb_key] = True
+
+                    def _nfl_rebuild_job(_wd=ct_nb.weekday(), _iso=ct_nb.isocalendar()[1]):
+                        from pipeline_health import record_run as _rec_nb
+                        try:
+                            import nfl_player_model as _npm
+                            r = _npm.weekly_rebuild()
+                            advanced = r["week_after"] > r["week_before"]
+                            print(f"[Scheduler] NFL model rebuild: pbp W{r['week_before']}→W{r['week_after']} in {r['seconds']}s")
+                            if advanced:
+                                _scheduler_state["nfl_model_rebuild_done_week"] = _iso
+                                _scheduler_state.pop("nfl_model_rebuild_alert", None)
+                                _rec_nb("nfl_model_rebuild", rows_written=r["week_after"])
+                            elif _wd == 2:   # Wednesday and still no new week → alert
+                                msg = f"NFL model rebuild: nflverse pbp still at W{r['week_after']} on Wednesday"
+                                logger.warning("[Scheduler] ALERT: %s", msg)
+                                _scheduler_state["nfl_model_rebuild_alert"] = msg
+                                _rec_nb("nfl_model_rebuild", rows_written=0, errors=1, error_details=msg, games_exist=True)
+                            else:
+                                logger.warning("[Scheduler] NFL model rebuild: pbp not advanced yet (W%s); retry Wed", r["week_after"])
+                        except Exception as _e_nb:
+                            logger.error("[Scheduler] ERROR NFL model rebuild: %s\n%s", _e_nb, traceback.format_exc())
+                            _scheduler_state["nfl_model_rebuild_alert"] = f"NFL model rebuild failed: {_e_nb}"
+                            _rec_nb("nfl_model_rebuild", errors=1, error_details=str(_e_nb), games_exist=True)
+                    threading.Thread(target=_nfl_rebuild_job, daemon=True, name="NFLModelRebuild").start()
+        except Exception as _exc:
+            logger.error("[Scheduler] ERROR scheduling NFL model rebuild: %s", _exc)
+
         # Fantasy forward grading — catch-up: grade every week whose last kickoff is
         # >18h past and that has no graded rows yet.  (Was Tuesday-only with
         # week = get_current_nfl_week()-1, which (a) never caught up after downtime —

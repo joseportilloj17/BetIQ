@@ -150,7 +150,7 @@ def main():
           f"{np.abs(T.team_rate - T.rb_car).mean():.2f}); mean pred {tm.team_pred.mean():.1f} act {tm.team_act.mean():.1f}")
     print(f"PLAYER carries MAE {np.abs(B.car_mean - B.act_car).mean():.2f}; yds MAE(mean) {np.abs(B.yds_mean - B.act_yds).mean():.1f}"
           f"  | role-change games N={B.role_change.sum()} carries MAE {np.abs(B.car_mean - B.act_car)[B.role_change].mean():.2f}")
-    Bc = B[B.act_car > 0]
+    Bc = B   # unconditional; conditioning on a carry biased the check (fixed 2026-12-24)
     # calibration of longest rush
     for x in (10, 20, 30):
         pr = np.array([(l >= x).mean() for l in Bc._L])

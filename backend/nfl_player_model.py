@@ -53,6 +53,11 @@ _PBP_COLS = ['game_id', 'play_id', 'season', 'week', 'season_type', 'posteam', '
 _POS_PRIOR = {"WR": 0.12, "TE": 0.09, "RB": 0.06}
 _TGT_FRAC = 0.93          # share of pass attempts with a credited target (league ~0.93)
 _LG_PTS = 22.5
+# Precipitation effects per team-game, conditional on market spread/total, team/opp EWMAs, wind (OLS, game-clustered,
+# 2021-26 REG weeks 3+, 166 rain / 22 snow outdoor team-games, nflverse observed weather text).
+# Applied as forecast precipitation probability x effect (observed-weather fit; forecast is what we serve).
+RAIN = {"att": -1.55, "car": +1.21, "cr": -0.040, "ypt": -0.60}      # all p<0.025
+SNOW = {"att": -3.76, "car": +1.01, "cr": -0.041, "ypt": -0.34}      # att p=0.008; others n.s. (N=22)
 VALIDATION = ("2026 holdout (fit<=2025, W2-15, 416 team-games): receptions MAE 1.25 vs Sleeper 1.19, rec yds 16.7 vs 15.9, "
               "QB pass yds 54.8 vs 54.8 (blend 54.2); team pass att MAE 6.17 vs 6.69 baseline. P(over) vs market: Brier WORSE on "
               "receptions (0.260 vs 0.245), rec yds (0.265 vs 0.250), pass yds (0.259 vs 0.250), pass TDs (0.238 vs 0.236) - not a betting signal")
@@ -331,7 +336,8 @@ def simulate_pass(feats: dict, recs: list[dict], qb: dict | None, k: int, seed: 
         m = np.zeros(k) if qq == 1 else ms[:, qq - 2]
         X = _q_design(np.full(k, feats["team_rate"]), np.full(k, feats["opp_allow"]), np.full(k, feats["exp_margin"]),
                       np.full(k, feats["total"] or 44.0), np.full(k, feats.get("wind_hi", 0)), m, qq)
-        qatt[:, qq - 1] = np.clip(np.round(rng.normal(X @ np.array(qm["beta"]), qm["sd"])), 0, None)
+        qatt[:, qq - 1] = np.clip(np.round(rng.normal(X @ np.array(qm["beta"]) + feats.get("wx", {}).get("att", 0) / 4,
+                                                      qm["sd"])), 0, None)
     A = qatt.sum(axis=1).astype(int)
     out = {"team_pass_att": _summ(A), "team_q_att": qatt.mean(axis=0).round(2).tolist(), "players": [], "_A": A}
     if not recs:
@@ -350,8 +356,9 @@ def simulate_pass(feats: dict, recs: list[dict], qb: dict | None, k: int, seed: 
     team_scale = feats["implied_pts"] / _LG_PTS if feats.get("implied_pts") else 1.0
     tot_c, tot_y, tot_td = np.zeros(k), np.zeros(k), np.zeros(k)
     for j, r in enumerate(recs):
-        cr = float(np.clip(cb[0] + cb[1] * r["p_cr"] + cb[2] * feats["d_cr"], 0.25, 0.92))
-        ypt = float(max(yb[0] + yb[1] * r["p_ypt"] + yb[2] * feats["d_ypt"], 2.0))
+        wx = feats.get("wx", {})
+        cr = float(np.clip(cb[0] + cb[1] * r["p_cr"] + cb[2] * feats["d_cr"] + wx.get("cr", 0), 0.25, 0.92))
+        ypt = float(max(yb[0] + yb[1] * r["p_ypt"] + yb[2] * feats["d_ypt"] + wx.get("ypt", 0), 2.0))
         ypr = ypt / cr
         Rj = rng.binomial(T[:, j], cr)
         own = c["rec_pool"].get(r["id"], np.array([]))
@@ -445,14 +452,26 @@ def _scheme_profile(defteam: str, season: int) -> dict:
     return out
 
 
+def weather_shift(precip_prob: float | None, temp_f: float | None) -> dict:
+    """Expected precipitation effect = P(precip) x effect; snow coefficients when temp <= 34F."""
+    if not precip_prob:
+        return {}
+    p = max(0.0, min(1.0, precip_prob / 100.0 if precip_prob > 1 else precip_prob))
+    eff = SNOW if (temp_f is not None and temp_f <= 34) else RAIN
+    return {k_: round(v * p, 3) for k_, v in eff.items()} | {"p": round(p, 2), "kind": "snow" if eff is SNOW else "rain"}
+
+
 def project_game(home: str, away: str, spread: float, total: float | None, season: int, week: int,
-                 wind_mph: float | None = None, k: int = 6000, with_scheme: bool = True) -> dict:
+                 wind_mph: float | None = None, k: int = 6000, with_scheme: bool = True,
+                 precip_prob: float | None = None, temp_f: float | None = None) -> dict:
     """Full game: rush model + pass model per team, shared game-script draws. spread = expected HOME margin."""
     c = _ensure()
     st, mdl = c["states"], c["model"]
-    rush = nr.project_game(home, away, spread, total, season, week, wind_mph=wind_mph, k=k)
+    wx = weather_shift(precip_prob, temp_f)
+    rush = nr.project_game(home, away, spread, total, season, week, wind_mph=wind_mph, k=k,
+                           rain_car_q=wx.get("car", 0.0) / 4)
     res = {"home": home, "away": away, "spread_home": spread, "total": total, "season": season, "week": week,
-           "fit_through": mdl["fit_through"], "teams": {}}
+           "fit_through": mdl["fit_through"], "teams": {}, "weather_shift": wx}
     for team, opp, em in ((home, away, spread), (away, home, -spread)):
         seed = sum(map(ord, team)) * 100 + week       # == nfl_rush_model seed → same margin draws
         implied = ((total or 44.0) + em) / 2
@@ -461,7 +480,7 @@ def project_game(home: str, away: str, spread: float, total: float | None, seaso
                  "exp_margin": em, "total": total, "wind_hi": int((wind_mph or 0) >= 15),
                  "d_cr": _state_val(st["d_cr"], opp, season, mdl["lg_cr"], carry=0.5, w0=150),
                  "d_ypt": _state_val(st["d_ypt"], opp, season, mdl["lg_ypt"], carry=0.5, w0=150),
-                 "implied_pts": implied}
+                 "implied_pts": implied, "wx": wx}
         recs, qb, notes = active_receivers(team, season, week)
         recs, role_change = _target_shares(recs, season, team)
         if role_change:
@@ -640,3 +659,40 @@ def start_rebuild(refresh: bool = True):
             _STATUS.update(state="error", error=str(e))
     threading.Thread(target=_run, daemon=True).start()
     return _STATUS
+
+
+# ───────────────────────── weekly rebuild (scheduler) ─────────────────────────
+def _pbp_max_week(path: str, season: int) -> int:
+    try:
+        d = pd.read_parquet(path, columns=["season", "week", "season_type"])
+        d = d[(d.season == season) & (d.season_type == "REG")]
+        return int(d.week.max()) if len(d) else 0
+    except Exception as e:
+        logger.warning("nfl_player: cannot read %s: %s", path, e)
+        return 0
+
+
+def weekly_rebuild() -> dict:
+    """Refresh nflverse data and rebuild nfl_quarters → nfl_rush_model → nfl_player_model (synchronous).
+    Called by the scheduler Tue/Wed.  Returns weeks before/after so the caller can alert when the
+    data did not advance."""
+    import nfl_quarters as nq
+    season = nr._current_season()
+    pbp = os.path.join(_DIR, "pbp.parquet")
+    before = _pbp_max_week(pbp, season)
+    out = {"season": season, "week_before": before, "steps": {}}
+    t0 = pd.Timestamp.utcnow()
+    nq.build_tables()
+    nq._CACHE.clear()
+    out["steps"]["quarters"] = "ok"
+    nr.refresh_data()
+    nr.build()
+    out["steps"]["rush"] = "ok"
+    refresh_data()
+    m = build()
+    out["steps"]["player"] = "ok"
+    out["week_after"] = _pbp_max_week(pbp, season)
+    out["fit_through"] = m["fit_through"]
+    out["seconds"] = round((pd.Timestamp.utcnow() - t0).total_seconds())
+    _STATUS.update(state="done", finished=pd.Timestamp.utcnow().isoformat(), last_weekly=out)
+    return out

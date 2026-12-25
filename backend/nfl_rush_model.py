@@ -321,7 +321,7 @@ def simulate_team(feats: dict, backs: list[dict], pools: dict, k: int = 6000, se
         m = np.zeros(k) if qq == 1 else ms[:, qq - 2]
         X = _q_design(np.full(k, feats["team_rate"]), np.full(k, feats["opp_allow"]), np.full(k, feats["exp_margin"]),
                       np.full(k, feats["total"] or 44.0), np.full(k, feats.get("wind_hi", 0)), m, qq)
-        mu = X @ b
+        mu = X @ b + feats.get("rain_car_q", 0.0)     # precipitation shift per quarter (see nfl_player_model.RAIN)
         qcar[:, qq - 1] = np.clip(np.round(rng.normal(mu, sd)), 0, None)
     T = qcar.sum(axis=1).astype(int)
     lgy = mdl["lgy"]
@@ -480,7 +480,7 @@ def _shares(backs: list[dict], season: int, team: str) -> tuple[list[dict], bool
 
 
 def project_game(home: str, away: str, spread: float, total: float | None, season: int, week: int,
-                 wind_mph: float | None = None, k: int = 6000) -> dict:
+                 wind_mph: float | None = None, k: int = 6000, rain_car_q: float = 0.0) -> dict:
     """spread = expected HOME margin (+ = home favoured)."""
     c = _ensure()
     st, mdl = c["states"], c["model"]
@@ -491,7 +491,7 @@ def project_game(home: str, away: str, spread: float, total: float | None, seaso
         feats = {
             "team_rate": _state_val(st["team"], team, season, mdl["lg_car"], w0=1.0),
             "opp_allow": _state_val(st["opp"], opp, season, mdl["lg_car"], w0=1.0),
-            "exp_margin": em, "total": total, "wind_hi": int((wind_mph or 0) >= 15),
+            "exp_margin": em, "total": total, "wind_hi": int((wind_mph or 0) >= 15), "rain_car_q": rain_car_q,
             "off_ybc": _state_val(st["off_ybc"], team, season, mdl["lgb"]),
             "def_ybc": _state_val(st["def_ybc"], opp, season, mdl["lgb"]),
             "def_yac": _state_val(st["def_yac"], opp, season, mdl["lga"]),

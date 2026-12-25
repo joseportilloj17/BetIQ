@@ -6970,6 +6970,20 @@ def lab_nfl_games(days_ahead: int = 8):
     return lng.build_nfl_games(days_ahead)
 
 
+@app.post("/api/nfl/props-history/backfill")
+def nfl_props_history_backfill(season: int = 2025, markets: str = "player_rush_attempts,player_rush_yds",
+                               dry_run: bool = False, limit: Optional[int] = None):
+    """Backfill historical NFL player-prop snapshots (kickoff-90min) for candidate re-tests. ~10 credits/market/event."""
+    import nfl_props_history as nph
+    return nph.start_background(season=season, markets=markets, dry_run=dry_run, limit=limit)
+
+
+@app.get("/api/nfl/props-history/status")
+def nfl_props_history_status():
+    import nfl_props_history as nph
+    return nph.STATUS
+
+
 @app.post("/api/nfl/odds-history/backfill")
 def nfl_odds_history_backfill(seasons: str = "2023,2024,2025,2026", dry_run: bool = False,
                               limit: Optional[int] = None):
@@ -7082,18 +7096,22 @@ def nfl_players(home: str, away: str, spread: float, total: Optional[float] = No
     Validation: analysis/nfl_player_backtest.py (OPEN_ITEMS NFL-PLAYER)."""
     import nfl_player_model as npm
     from nfl_quarters import _FULL
-    wnote = None
-    if wind is None and kickoff:
+    wnote, precip, temp = None, None, None
+    if kickoff:
         try:
             from weather import get_game_weather
             w = get_game_weather(_FULL.get(home, home), kickoff, sport="nfl")
-            wind = 0.0 if w.get("is_dome") else w.get("wind_speed_mph")
-            wnote = "dome" if w.get("is_dome") else (f"forecast wind {wind} mph" if wind is not None else f"weather n/a: {w.get('error')}")
+            if not w.get("is_dome"):
+                precip, temp = w.get("precipitation_prob_pct"), w.get("temperature_f")
+            if wind is None:
+                wind = 0.0 if w.get("is_dome") else w.get("wind_speed_mph")
+            wnote = "dome" if w.get("is_dome") else (
+                f"forecast wind {wind} mph, precip {precip}%, {temp}°F" if wind is not None else f"weather n/a: {w.get('error')}")
         except Exception as exc:
             logging.getLogger("NFLPlayers").warning("[NFLPlayers] weather failed %s@%s: %s", away, home, exc)
             wnote = f"weather failed: {exc}"
     try:
-        res = npm.project_game(home, away, spread, total, season, week, wind_mph=wind)
+        res = npm.project_game(home, away, spread, total, season, week, wind_mph=wind, precip_prob=precip, temp_f=temp)
         npm.attach_lines(res, npm.market_lines(home, away))
     except Exception as exc:
         logging.getLogger("NFLPlayers").error("[NFLPlayers] %s@%s failed: %s", away, home, exc, exc_info=True)

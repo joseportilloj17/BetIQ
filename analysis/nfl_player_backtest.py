@@ -202,7 +202,7 @@ def main():
     print(f"  role-change team-games: receiver rec MAE {np.abs(B.rec_mean - B.a_rec)[B.rc].mean():.2f} (N={B.rc.sum()})")
     print(f"QB pass yds MAE {np.abs(Q.yds_mean - Q.a_yds).mean():.1f}  mean pred {Q.yds_mean.mean():.0f} act {Q.a_yds.mean():.0f}; "
           f"TD MAE {np.abs(Q.td_mean - Q.a_td).mean():.2f}")
-    Bc = B[B.a_rec > 0]
+    Bc = B   # unconditional (players with 0 catches have longest = 0); conditioning on a catch biased the check
     for x in (20, 30, 40):
         pr = np.array([(l >= x).mean() for l in Bc._L])
         ac = (Bc.a_long >= x).astype(float)
