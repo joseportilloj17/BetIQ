@@ -2569,8 +2569,8 @@ Rockets +4.5  Alt Spread  -950"
 <div class="page" id="page-researcher">
   <div class="page-header">
     <div>
-      <div class="page-title">MLB Researcher</div>
-      <div class="page-sub">Daily news intelligence &middot; Injury watch &middot; Matchup analysis</div>
+      <div class="page-title">Researcher</div>
+      <div class="page-sub">NFL daily report (injuries &middot; weather &middot; creator intel) &middot; MLB news brief</div>
     </div>
     <div style="display:flex;gap:8px;align-items:center">
       <input type="date" id="res-date" onchange="loadResearcher()" style="background:var(--surface2);border:1px solid var(--border);color:var(--text);padding:5px 8px;border-radius:6px;font-size:12px"/>
@@ -2578,6 +2578,24 @@ Rockets +4.5  Alt Spread  -950"
     </div>
   </div>
 
+  <!-- NFL Daily Report -->
+  <div class="card" style="margin-bottom:12px">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+      <div class="card-title" style="margin:0">NFL Daily Report</div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <select id="nfldr-view" onchange="renderNflDaily()" style="background:var(--surface2);border:1px solid var(--border);color:var(--text);padding:4px 8px;border-radius:6px;font-size:12px">
+          <option value="auto">Synthesized (if written)</option>
+          <option value="raw">Raw feed report</option>
+        </select>
+        <button onclick="runNflDaily()" style="padding:4px 10px;background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:6px;cursor:pointer;font-size:12px">Rebuild now</button>
+      </div>
+    </div>
+    <div id="nfldr-meta" style="font-size:11px;color:var(--muted);margin:6px 0 8px"></div>
+    <div id="nfldr-health" style="margin-bottom:8px"></div>
+    <div id="nfldr-body" style="font-size:13px;line-height:1.6;max-height:900px;overflow:auto"><div class="loading">Loading...</div></div>
+  </div>
+
+  <div class="card-title" style="margin:16px 0 8px">MLB Researcher</div>
   <!-- Source status -->
   <div id="res-sources" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"></div>
 
@@ -16437,10 +16455,87 @@ async function _loadPredictionTable(resetOffset) {
 
 // ── Researcher ───────────────────────────────────────────────────────────────
 
+// ── NFL Daily Report ─────────────────────────────────────────────────────────
+let _nfldr = null;
+function _esc(t) { return String(t ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function _mdInline(t) {
+  // input already HTML-escaped; links only http(s)
+  return t
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener" style="color:var(--cyan,#06b6d4)">$1</a>')
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*])\*([^*]+)\*/g, '$1<em>$2</em>');
+}
+function _mdFull(md) {
+  const lines = _esc(md).split('\n'); let out = [], tbl = null;
+  const flush = () => { if (tbl) { out.push('<div class="table-wrap"><table style="font-size:12px;margin:6px 0">' + tbl.join('') + '</table></div>'); tbl = null; } };
+  for (const ln of lines) {
+    if (/^\|/.test(ln)) {
+      if (/^\|[-| ]+\|$/.test(ln)) continue;
+      const cells = ln.replace(/^\||\|$/g,'').split('|').map(c => _mdInline(c.trim()));
+      if (!tbl) { tbl = ['<tr>' + cells.map(c => `<th style="text-align:left;padding:2px 8px">${c}</th>`).join('') + '</tr>']; }
+      else tbl.push('<tr>' + cells.map(c => `<td style="padding:2px 8px">${c}</td>`).join('') + '</tr>');
+      continue;
+    }
+    flush();
+    let m;
+    if ((m = ln.match(/^# (.+)/))) out.push(`<h3 style="margin:8px 0">${_mdInline(m[1])}</h3>`);
+    else if ((m = ln.match(/^## (.+)/))) out.push(`<h3 style="margin:16px 0 6px;color:var(--text);border-bottom:1px solid var(--border);padding-bottom:3px">${_mdInline(m[1])}</h3>`);
+    else if ((m = ln.match(/^### (.+)/))) out.push(`<h4 style="margin:12px 0 4px">${_mdInline(m[1])}</h4>`);
+    else if (/^---\s*$/.test(ln)) out.push('<hr style="border:none;border-top:1px solid var(--border);margin:10px 0">');
+    else if ((m = ln.match(/^(\s*)- (.+)/))) out.push(`<div style="padding-left:${12 + m[1].length * 8}px;margin:2px 0">&bull; ${_mdInline(m[2])}</div>`);
+    else if (ln.trim() === '') out.push('<div style="height:6px"></div>');
+    else out.push(`<div style="padding-left:${(ln.match(/^\s*/)[0].length) * 8}px">${_mdInline(ln.trim())}</div>`);
+  }
+  flush();
+  return out.join('');
+}
+async function loadNflDaily() {
+  const d = document.getElementById('res-date').value || _resToday();
+  // the picker defaults to the UTC date; NFL reports are keyed by CT date → "today" lets the server pick CT today
+  const q = d === _resToday() ? '' : `?date=${d}`;
+  try {
+    _nfldr = await apiFetch(`/api/nfl/daily-report${q}`);
+    if (!_nfldr) throw new Error('API request failed (see console)');
+    renderNflDaily();
+  }
+  catch (e) { document.getElementById('nfldr-body').innerHTML = `<span style="color:var(--red)">Error loading NFL report: ${_esc(e.message)}</span>`; }
+}
+function renderNflDaily() {
+  const r = _nfldr; if (!r) return;
+  const view = document.getElementById('nfldr-view').value;
+  const useSynth = view === 'auto' && r.synth && r.synth.content;
+  const doc = useSynth ? r.synth : r.raw;
+  const meta = document.getElementById('nfldr-meta'), body = document.getElementById('nfldr-body'), hl = document.getElementById('nfldr-health');
+  const running = r.status && r.status.running ? ' · <span style="color:var(--yellow,#eab308)">rebuild running…</span>' : '';
+  if (!doc) {
+    meta.innerHTML = `NFL · ${_esc(r.date)}${running}`;
+    hl.innerHTML = '';
+    body.innerHTML = '<span style="color:var(--muted)">No NFL report for this date yet — scheduled 08:00 CT daily in season (refreshes 11:00 / 14:30 / 17:30 on game days). Click Rebuild now.</span>';
+    return;
+  }
+  const kind = useSynth ? '<span style="color:var(--green,#22c55e);font-weight:600">SYNTHESIZED</span>' : '<span style="color:var(--muted);font-weight:600">RAW (synthesis not written)</span>';
+  const comp = r.complete === false ? ' · <span style="color:var(--red);font-weight:600">INCOMPLETE — a required source failed</span>' : (r.complete ? ' · all required sources OK' : '');
+  meta.innerHTML = `NFL · ${_esc(r.date)} · ${kind} · raw feeds built ${_esc((r.generated || '').slice(0,16).replace('T',' '))} UTC${comp}${running}`;
+  if (useSynth && r.health) {
+    hl.innerHTML = '<div style="display:flex;gap:6px;flex-wrap:wrap">' + r.health.map(h =>
+      `<span title="${_esc(h.note)}" style="font-size:11px;padding:2px 8px;border-radius:10px;border:1px solid var(--border);color:${h.ok ? 'var(--green,#22c55e)' : (h.required ? 'var(--red)' : 'var(--yellow,#eab308)')}">${_esc(h.source)}: ${h.ok ? 'OK' : 'FAILED'} (N=${h.n})</span>`).join('') + '</div>';
+  } else hl.innerHTML = '';
+  body.innerHTML = _mdFull(doc.content);
+}
+async function runNflDaily() {
+  try { await apiFetch('/api/nfl/daily-report/run', {method: 'POST'}); } catch (e) {}
+  document.getElementById('nfldr-meta').innerHTML += ' · <span style="color:var(--yellow,#eab308)">rebuild started (~1–2 min)…</span>';
+  let n = 0; const t = setInterval(async () => {
+    n++; await loadNflDaily();
+    if ((_nfldr && _nfldr.status && !_nfldr.status.running) || n > 40) clearInterval(t);
+  }, 6000);
+}
+
 async function loadResearcher() {
   const dateEl = document.getElementById('res-date');
   if (!dateEl.value) dateEl.value = _resToday();
   const d = dateEl.value;
+  loadNflDaily();
 
   // Load brief — prefer synthesized (daily), fall back to raw
   try {

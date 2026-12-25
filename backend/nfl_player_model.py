@@ -456,7 +456,9 @@ def weather_shift(precip_prob: float | None, temp_f: float | None) -> dict:
     """Expected precipitation effect = P(precip) x effect; snow coefficients when temp <= 34F."""
     if not precip_prob:
         return {}
-    p = max(0.0, min(1.0, precip_prob / 100.0 if precip_prob > 1 else precip_prob))
+    # Always percent (Open-Meteo precipitation_probability 0–100).  The old "≤1 means fraction" branch read a
+    # 1% forecast as 100% and applied the full rain/snow effect (bug found 2026-12-25).
+    p = max(0.0, min(1.0, float(precip_prob) / 100.0))
     eff = SNOW if (temp_f is not None and temp_f <= 34) else RAIN
     return {k_: round(v * p, 3) for k_, v in eff.items()} | {"p": round(p, 2), "kind": "snow" if eff is SNOW else "rain"}
 

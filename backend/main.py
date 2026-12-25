@@ -12155,6 +12155,40 @@ def researcher_run(game_date: str = Query(None)):
     return summary
 
 
+@app.post("/api/nfl/daily-report/run")
+def nfl_daily_report_run():
+    """Build the NFL daily report now (background thread; poll GET /api/nfl/daily-report)."""
+    from researcher import nfl_daily
+    return nfl_daily.start_background()
+
+
+@app.get("/api/nfl/daily-report")
+def nfl_daily_report(date: str = Query(None)):
+    """NFL daily report for a CT date: synthesized (if written) + raw markdown, source health, run status."""
+    import json as _json
+    from zoneinfo import ZoneInfo
+    from researcher import nfl_daily
+    from researcher.storage import get_brief
+    if date is None:
+        date = datetime.now(ZoneInfo("America/Chicago")).strftime("%Y-%m-%d")
+    raw = get_brief(date, "nfl_raw")
+    synth = get_brief(date, "nfl_daily")
+    synth_path = os.path.join(nfl_daily._REPORTS, f"nfl_daily_{date}.md")
+    if os.path.exists(synth_path) and (not synth or synth.get("content") != open(synth_path).read()):
+        synth = {"content": open(synth_path).read(), "created_at": datetime.fromtimestamp(
+            os.path.getmtime(synth_path)).isoformat(), "source": "file"}
+    health, complete, generated = None, None, None
+    jp = os.path.join(nfl_daily._OUT, f"{date}.json")
+    if os.path.exists(jp):
+        try:
+            j = _json.load(open(jp))
+            health, complete, generated = j.get("health"), j.get("complete"), j.get("generated")
+        except Exception as exc:
+            logging.getLogger("NFLDaily").warning("[NFLDaily] unreadable report json %s: %s", jp, exc)
+    return {"date": date, "raw": raw, "synth": synth, "health": health, "complete": complete,
+            "generated": generated, "status": {k: v for k, v in nfl_daily.STATUS.items()}}
+
+
 @app.get("/api/researcher/items")
 def researcher_items(
     game_date: str = Query(None),

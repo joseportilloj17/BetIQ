@@ -5329,6 +5329,59 @@ def _loop(interval_mins: int, auto_retrain: bool):
         except Exception as _exc:
             print(f"[Scheduler] ERROR in pre-kickoff refresh: {_exc}")
 
+        # NFL daily report (researcher/nfl_daily.py): in season, 08:00 CT every day, plus refreshes at
+        # 11:00 / 14:30 / 17:30 CT on days with a game still to kick off after that slot (inactives, late news).
+        # Alerts (state flag + pipeline_health error) when the build fails or a REQUIRED source failed.
+        try:
+            ct_dr = _now_ct()
+            if ct_dr.month >= 9 or ct_dr.month <= 2:
+                _slot = None
+                for _h, _m in ((17, 30), (14, 30), (11, 0), (8, 0)):
+                    if (ct_dr.hour, ct_dr.minute) >= (_h, _m):
+                        _slot = f"{_h:02d}{_m:02d}"
+                        break
+                _dr_key = f"nfl_daily_report_{today_ct}_{_slot}"
+                if _slot and not _scheduler_state.get(_dr_key):
+                    _due = _slot == "0800"
+                    if not _due:
+                        # refresh slots only when a game kicks off later today (from this morning's report)
+                        try:
+                            import json as _json_dr
+                            from researcher import nfl_daily as _nd_chk
+                            _jp = os.path.join(_nd_chk._OUT, f"{today_ct}.json")
+                            if os.path.exists(_jp):
+                                for _g in _json_dr.load(open(_jp)).get("slate", []):
+                                    _ko = datetime.fromisoformat(_g["kickoff"].replace("Z", "+00:00")).astimezone(ct_dr.tzinfo)
+                                    if _ko.date() == ct_dr.date() and _ko > ct_dr:
+                                        _due = True
+                                        break
+                            else:
+                                _due = True      # morning report missing → build now
+                        except Exception as _e_chk:
+                            logger.warning("[Scheduler] NFL daily report slot check failed: %s", _e_chk)
+                            _due = True
+                    _scheduler_state[_dr_key] = True
+                    if _due:
+                        def _nfl_daily_job(_s=_slot):
+                            from pipeline_health import record_run as _rec_dr
+                            from researcher import nfl_daily as _nd
+                            r = _nd.run()
+                            if r.get("error") or not r.get("complete"):
+                                msg = f"NFL daily report [{_s}] " + (f"failed: {r['error']}" if r.get("error")
+                                                                      else f"incomplete — failed sources: {r.get('failed_sources')}")
+                                logger.warning("[Scheduler] ALERT: %s", msg)
+                                _scheduler_state["nfl_daily_report_alert"] = msg
+                                _rec_dr("nfl_daily_report", rows_written=r.get("items", 0), errors=1, error_details=msg)
+                            else:
+                                _scheduler_state.pop("nfl_daily_report_alert", None)
+                                _rec_dr("nfl_daily_report", rows_written=r.get("items", 0))
+                                print(f"[Scheduler] NFL daily report [{_s}]: {r['games']} games, {r['items']} items, "
+                                      f"{r['videos']} videos, {r['seconds']}s")
+                        threading.Thread(target=_nfl_daily_job, daemon=True, name="NFLDailyReport").start()
+        except Exception as _exc:
+            logger.error("[Scheduler] ERROR scheduling NFL daily report: %s", _exc)
+            _scheduler_state["nfl_daily_report_alert"] = f"scheduling error: {_exc}"
+
         # NFL own-model weekly rebuild (nfl_quarters + nfl_rush_model + nfl_player_model).
         # Tue/Wed ≥06:00 CT in season; nflverse posts last week's pbp Mon night/Tue.  Runs in a
         # thread (≈3-5 min of downloads).  Alerts when the rebuild fails or the pbp week did not
