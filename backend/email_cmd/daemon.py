@@ -230,7 +230,8 @@ def handle(M, num: bytes, cfg: dict, sent: set):
 
 
 def poll_once(cfg: dict):
-    M = imaplib.IMAP4_SSL("imap.gmail.com", 993)
+    # timeout: a dropped Gmail connection otherwise blocks a read forever (hung 30 min on 2026-12-25)
+    M = imaplib.IMAP4_SSL("imap.gmail.com", 993, timeout=60)
     try:
         M.login(cfg["user"], cfg["password"])
         M.select("INBOX")
@@ -241,6 +242,9 @@ def poll_once(cfg: dict):
         for n in nums:
             try:
                 handle(M, n, cfg, sent)
+            except (imaplib.IMAP4.abort, OSError) as e:
+                log.error("IMAP connection lost while handling %s (%s) — abandoning this poll, retry next cycle", n, e)
+                break
             except Exception as e:
                 log.error("handle failed for %s: %s\n%s", n, e, traceback.format_exc())
         return len(nums)
@@ -251,7 +255,13 @@ def poll_once(cfg: dict):
             pass
 
 
+def _hung(signum, frame):
+    raise TimeoutError("poll exceeded 300 s")
+
+
 def main():
+    import signal
+    signal.signal(signal.SIGALRM, _hung)
     log.info("BetIQ email command poller starting (poll %ss)", C.POLL_SECONDS)
     fails = 0
     while True:
@@ -261,7 +271,11 @@ def main():
                 raise RuntimeError("mail credentials missing (delivery_config smtp_user / SMTP_PASS)")
             if cfg["mode"] != "session" and not cfg["read_token"] and not cfg["write_hash"]:
                 raise RuntimeError("no tokens configured (EMAILCMD_READ_TOKEN / EMAILCMD_WRITE_TOKEN_HASH)")
-            n = poll_once(cfg)
+            signal.alarm(300)               # hard per-poll deadline; anything still hanging → TimeoutError
+            try:
+                n = poll_once(cfg)
+            finally:
+                signal.alarm(0)
             fails = 0
             json.dump({"at": datetime.now(timezone.utc).isoformat(), "candidates": n, "ok": True}, open(C.HEARTBEAT, "w"))
         except Exception as e:
