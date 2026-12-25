@@ -21,7 +21,8 @@ sys.path.insert(0, os.path.join(ROOT, "backend"))
 import nfl_rush_model as m  # noqa: E402
 
 OUT = os.path.join(ROOT, "data", "nfl_rush")
-SEASON = 2026
+SEASON = int(os.environ.get("NFL_BT_SEASON", 2026))
+MAX_WEEK = int(os.environ.get("NFL_BT_MAXWEEK", 15))
 
 
 def sleeper_proj(weeks):
@@ -95,7 +96,7 @@ def main():
     kick = dict(zip(g.game_id, pd.to_datetime(g.gameday).dt.tz_localize("UTC")))
     pri = mdl["rank_prior"]["depth"]
     rows = []
-    T = tg[(tg.season == SEASON) & (tg.week >= 2) & (tg.week <= 15)]
+    T = tg[(tg.season == SEASON) & (tg.week >= 2) & (tg.week <= MAX_WEEK)]
     P = c["P"]
     lgy = mdl["lgy"]
     pyp = pgm.set_index(["game_id", "nk"]).p_ypc.to_dict()
@@ -145,6 +146,9 @@ def main():
                          "_C": pl["_C"], "_Y": pl["_Y"], "_L": pl["_L"]})
     B = pd.DataFrame(rows)
     print(f"player-games {len(B)}  team-games {B.groupby(['game_id','team']).ngroups}")
+    if os.environ.get("NFL_BT_SIM_ONLY"):
+        B.to_pickle(os.path.join(OUT, f"bt_sims_{SEASON}.pkl"))   # arrays kept for external market re-tests
+        return B
     tm = B.drop_duplicates(["game_id", "team"])
     print(f"TEAM RB carries MAE {np.abs(tm.team_pred - tm.team_act).mean():.2f}  (season-avg baseline "
           f"{np.abs(T.team_rate - T.rb_car).mean():.2f}); mean pred {tm.team_pred.mean():.1f} act {tm.team_act.mean():.1f}")
