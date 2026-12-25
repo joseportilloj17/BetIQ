@@ -108,6 +108,10 @@ import kelly as kly
 import auto_settle as asettler
 import scheduler as sched
 import live_monitor as lm
+try:
+    import nfl_sched  # noqa: F401  — patches nfl_data_py.import_schedules (habitatring 404, 2026-12-24)
+except Exception as _e:
+    logging.getLogger(__name__).warning("nfl_sched patch failed: %s", _e)
 
 # ─── Today's picks cache ──────────────────────────────────────────────────────
 # In-memory cache keyed by CT date string ("YYYY-MM-DD").
