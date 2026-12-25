@@ -11659,8 +11659,83 @@ function renderNflQuarters(fid) {
       <td ${td}>${qv(0)}</td><td ${td}>${qv(1)}</td><td ${td}>${qv(2)}</td><td ${td}>${qv(3)}</td><td ${td}>${pct(r.cum_share[1])} / ${pct(1 - r.cum_share[1])}</td><td ${td}>${proj}</td><td ${td} style="color:var(--muted)">${r.games}</td></tr>`;
   }
   if (!P.length) h += `<tr><td colspan="9" ${tdl} style="color:var(--muted)">No players match.</td></tr>`;
-  h += `</tbody></table><div style="color:var(--muted);margin-top:4px">Tables built ${d.meta?.built_at?.slice(0, 16) || '—'} UTC from nflverse play-by-play (${(d.meta?.seasons || []).join(', ')}).</div></div>`;
+  h += `</tbody></table><div style="color:var(--muted);margin-top:4px">Tables built ${d.meta?.built_at?.slice(0, 16) || '—'} UTC from nflverse play-by-play (${(d.meta?.seasons || []).join(', ')}).</div>`;
+  h += `<div id="nflpm-${fid}" style="margin-top:12px;padding-top:8px;border-top:1px dashed var(--border)">${renderNflPlayerModel(fid)}</div></div>`;
   box.innerHTML = h;
+}
+
+// ── NFL Games & Edges: BetIQ own player model (QB/WR/TE/RB, quarter splits, line gaps) ──
+var _nflpmData = {};
+async function nflpmLoad(fid) {
+  const g = _nflqGame(fid);
+  if (!g) return;
+  const hp = g.spread?.sides?.[g.home]?.point;
+  const tot = g.total?.sides?.Over?.point;
+  const q = new URLSearchParams({ home: _nflAbbr(g.home), away: _nflAbbr(g.away), spread: String(hp != null ? -hp : 0), kickoff: g.kickoff_utc,
+                                  week: String(_nflqData[fid]?.projection_week || 0) });
+  if (tot != null) q.set('total', String(tot));
+  _nflpmData[fid] = { loading: true };
+  const el = document.getElementById('nflpm-' + fid); if (el) el.innerHTML = renderNflPlayerModel(fid);
+  _nflpmData[fid] = await apiFetch('/api/nfl/players?' + q);
+  const el2 = document.getElementById('nflpm-' + fid); if (el2) el2.innerHTML = renderNflPlayerModel(fid);
+}
+function _nflAbbr(full) {
+  const m = {'Arizona Cardinals':'ARI','Atlanta Falcons':'ATL','Baltimore Ravens':'BAL','Buffalo Bills':'BUF','Carolina Panthers':'CAR','Chicago Bears':'CHI','Cincinnati Bengals':'CIN','Cleveland Browns':'CLE','Dallas Cowboys':'DAL','Denver Broncos':'DEN','Detroit Lions':'DET','Green Bay Packers':'GB','Houston Texans':'HOU','Indianapolis Colts':'IND','Jacksonville Jaguars':'JAX','Kansas City Chiefs':'KC','Las Vegas Raiders':'LV','Los Angeles Chargers':'LAC','Los Angeles Rams':'LA','Miami Dolphins':'MIA','Minnesota Vikings':'MIN','New England Patriots':'NE','New Orleans Saints':'NO','New York Giants':'NYG','New York Jets':'NYJ','Philadelphia Eagles':'PHI','Pittsburgh Steelers':'PIT','San Francisco 49ers':'SF','Seattle Seahawks':'SEA','Tampa Bay Buccaneers':'TB','Tennessee Titans':'TEN','Washington Commanders':'WAS'};
+  return m[full] || full;
+}
+function renderNflPlayerModel(fid) {
+  const d = _nflpmData[fid];
+  if (!d) return `<button class="btn btn-ghost btn-sm" onclick="nflpmLoad('${fid}')">▸ BetIQ player model (QB / WR / TE / RB · quarters · line gaps)</button>`;
+  if (d.loading) return '<div class="loading" style="font-size:11px">Simulating game (6,000 draws)…</div>';
+  if (d.error) return `<div style="font-size:11px;color:var(--red)">Player model: ${d.error}</div>`;
+  const pct = v => v == null ? '—' : (v * 100).toFixed(0) + '%';
+  const f1 = v => v == null ? '—' : Number(v).toFixed(1);
+  const rng = s => s ? `<span style="color:var(--muted);font-size:9px"> ${Math.round(s.p10)}–${Math.round(s.p90)}</span>` : '';
+  const th = 'style="text-align:right;padding:3px 4px"', thl = 'style="text-align:left;padding:3px 4px"';
+  const td = 'style="text-align:right;padding:3px 4px"', tdl = 'style="text-align:left;padding:3px 4px"';
+  const gap = m => {
+    if (!m || m.ours == null) return '—';
+    if (m.mkt == null) return `${pct(m.ours)}`;
+    const g = (m.ours - m.mkt) * 100;
+    return `${m.line} · ${pct(m.ours)} <span style="color:var(--muted)">vs ${pct(m.mkt)}</span> <span style="opacity:.6;color:${Math.abs(g) >= 10 ? 'var(--amber)' : 'var(--muted)'}" title="our P(over) − market no-vig P(over); unvalidated — see banner">${g > 0 ? '+' : ''}${g.toFixed(0)}pp</span>`;
+  };
+  const qs = a => a ? a.map(x => Number(x).toFixed(1)).join(' / ') : '—';
+  let h = `<div style="font-size:11px;color:var(--muted);line-height:1.5;margin-bottom:6px"><b style="color:var(--text)">NFL · BetIQ player model · ${d.season} W${d.week}</b> · fit ≤${d.fit_through}, inputs through last completed week · ${d.home} exp. margin ${d.spread_home > 0 ? '+' : ''}${d.spread_home}, total ${d.total ?? '—'}, ${d.weather_note || 'no weather'} · 6,000 simulated games, rushing and passing share the same game-script draws.
+    <br><b>Validation:</b> ${d.validation || '—'}. Cells show <i>line · our P(over) vs market no-vig P(over) · gap</i>. Gaps are <b>unvalidated</b> — not bet signals. Ranges = p10–p90.</div>`;
+  for (const team of [d.away, d.home]) {
+    const t = d.teams[team]; if (!t) continue;
+    const ps = t.pass, rs = t.rush, qb = ps.qb, sc = t.scheme_vs || {};
+    h += `<div style="margin:8px 0 4px"><b style="font-size:12px">${team}</b> <span style="color:var(--muted)">vs ${t.opp} · implied ${t.implied_pts} pts · pass att ${f1(ps.team_pass_att.mean)}${rng(ps.team_pass_att)} (Q ${qs(ps.team_q_att)}) · RB carries ${f1(rs.team_rb_carries.mean)}${rng(rs.team_rb_carries)} (Q ${qs(rs.team_q_carries)}) · P(lead 14+ entering Q4) ${pct(rs.p_lead14_q4)} / trail 14+ ${pct(rs.p_trail14_q4)}</span></div>`;
+    h += `<div style="color:var(--muted);font-size:10px;margin-bottom:3px">${t.opp} defence (descriptive only — scheme terms tested null): blitz ${pct(sc.blitz_rate)} (lg ${pct(sc.blitz_lg)}, FTN ${sc.ftn_season || '—'}) · light box vs run ${pct(sc.light_box_vs_run)} (lg ${pct(sc.light_box_lg)}) · man ${pct(sc.man_rate)} (lg ${pct(sc.man_lg)}, ${sc.coverage_season || '—'}) · ${Object.entries(sc.coverage_mix || {}).map(([k, v]) => k.replace('COVER_', 'C') + ' ' + pct(v)).join(', ')} · nickel+ ${pct(sc.nickel_plus_rate)} · comp% allowed ${pct(t.features?.d_cr)} (lg ${pct(t.league?.cr)}) · yds/target allowed ${f1(t.features?.d_ypt)} (lg ${f1(t.league?.ypt)}) · YBC allowed ${f1(rs.features?.def_ybc)} / YAC ${f1(rs.features?.def_yac)} (lg ${f1(rs.league?.ybc)} / ${f1(rs.league?.yac)})${(t.notes || []).length ? '<br>Notes: ' + t.notes.join(' · ') : ''}</div>`;
+    h += `<table style="width:100%;border-collapse:collapse;font-size:11px"><thead><tr style="color:var(--muted);font-size:10px;text-transform:uppercase"><th ${thl}>Player</th><th ${th}>Volume</th><th ${th}>Yards (median)</th><th ${th}>Yds Q1/Q2/Q3/Q4</th><th ${th}>Long ≥20</th><th ${th}>Any TD</th><th ${th}>Line 1</th><th ${th}>Line 2</th></tr></thead><tbody>`;
+    if (qb) {
+      const mk = qb.market || {};
+      h += `<tr style="border-top:1px solid var(--border)"><td ${tdl}><b>${qb.name}</b> <span style="color:var(--muted);font-size:9px">QB</span></td>
+        <td ${td}>${f1(qb.completions.mean)}/${f1(qb.pass_att.mean)} · ${f1(qb.pass_td_mean)} TD · ${f1(qb.ints_mean)} INT · ${f1(qb.rush_att.mean)} rush</td>
+        <td ${td}>${Math.round(qb.pass_yds.median)}${rng(qb.pass_yds)}</td><td ${td}>${qs(qb.pass_yds_by_q)}</td><td ${td}>—</td><td ${td}>—</td>
+        <td ${td}>${mk.pass_yds ? 'Pass yds ' + gap(mk.pass_yds) : '—'}</td><td ${td}>${mk.pass_tds ? 'Pass TD ' + gap(mk.pass_tds) : (mk.rush_yds ? 'Rush yds ' + gap(mk.rush_yds) : '—')}</td></tr>`;
+    }
+    const recBy = {}; for (const p of ps.players) recBy[p.name] = p;
+    for (const b of rs.players) {
+      const r = recBy[b.name], mk = r?.market || {};
+      h += `<tr style="border-top:1px solid var(--border)"><td ${tdl}>${b.name} <span style="color:var(--muted);font-size:9px">RB · ${pct(b.share)} carries</span></td>
+        <td ${td}>${f1(b.carries.mean)} car${rng(b.carries)}${r ? ' · ' + f1(r.receptions.mean) + ' rec' : ''}</td>
+        <td ${td}>${Math.round(b.rush_yds.median)} rush${rng(b.rush_yds)}${r ? ' · ' + Math.round(r.rec_yds.mean) + ' rec' : ''}</td>
+        <td ${td}>${b.carries_by_q ? 'car ' + qs(b.carries_by_q) : '—'}</td><td ${td}>${pct(b.p_longest_ge?.[20])}</td><td ${td}>${r ? pct(r.p_anytime_td) : '—'}${mk.anytime_td ? ` <span style="color:var(--muted)">vs ${pct(mk.anytime_td.mkt_implied_vig)}</span>` : ''}</td>
+        <td ${td}>${b.line_carries != null ? 'Att ' + gap({ line: b.line_carries, ours: b.p_over_carries, mkt: b.mkt_over_carries }) : (mk.receptions ? 'Rec ' + gap(mk.receptions) : '—')}</td>
+        <td ${td}>${b.line_yds != null ? 'Rush ' + gap({ line: b.line_yds, ours: b.p_over_yds, mkt: b.mkt_over_yds }) : '—'}</td></tr>`;
+    }
+    const rbNames = new Set(rs.players.map(b => b.name));
+    for (const p of ps.players.filter(p => !rbNames.has(p.name)).sort((a, b) => b.targets.mean - a.targets.mean)) {
+      const mk = p.market || {};
+      h += `<tr style="border-top:1px solid var(--border)"><td ${tdl}>${p.name} <span style="color:var(--muted);font-size:9px">${p.pos} · ${pct(p.share)} tgt share${p.hist_n ? '' : ' (no history)'}</span></td>
+        <td ${td}>${f1(p.targets.mean)} tgt · ${f1(p.receptions.mean)} rec${rng(p.receptions)}</td><td ${td}>${Math.round(p.rec_yds.median)}${rng(p.rec_yds)}</td>
+        <td ${td}>${qs(p.rec_yds_by_q)}</td><td ${td}>${pct(p.ladder?.long_ge?.[20])}</td><td ${td}>${pct(p.p_anytime_td)}${mk.anytime_td ? ` <span style="color:var(--muted)">vs ${pct(mk.anytime_td.mkt_implied_vig)}</span>` : ''}</td>
+        <td ${td}>${mk.receptions ? 'Rec ' + gap(mk.receptions) : '—'}</td><td ${td}>${mk.reception_yds ? 'Yds ' + gap(mk.reception_yds) : '—'}</td></tr>`;
+    }
+    h += '</tbody></table>';
+  }
+  return h;
 }
 
 // ── NFL Performance (week-over-week) ─────────────────────────────────────────

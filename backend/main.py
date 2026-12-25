@@ -7074,6 +7074,35 @@ def nfl_rush(home: str, away: str, spread: float, total: Optional[float] = None,
     return nr.strip_arrays(res)
 
 
+@app.get("/api/nfl/players")
+def nfl_players(home: str, away: str, spread: float, total: Optional[float] = None, season: int = 2026,
+                week: int = 0, wind: Optional[float] = None, kickoff: Optional[str] = None):
+    """BetIQ's own full-roster projection (QB / WR / TE / RB) with quarter splits, shared game script with
+    /api/nfl/rush, P(over) at market main lines next to market no-vig P.  spread = expected HOME margin.
+    Validation: analysis/nfl_player_backtest.py (OPEN_ITEMS NFL-PLAYER)."""
+    import nfl_player_model as npm
+    from nfl_quarters import _FULL
+    wnote = None
+    if wind is None and kickoff:
+        try:
+            from weather import get_game_weather
+            w = get_game_weather(_FULL.get(home, home), kickoff, sport="nfl")
+            wind = 0.0 if w.get("is_dome") else w.get("wind_speed_mph")
+            wnote = "dome" if w.get("is_dome") else (f"forecast wind {wind} mph" if wind is not None else f"weather n/a: {w.get('error')}")
+        except Exception as exc:
+            logging.getLogger("NFLPlayers").warning("[NFLPlayers] weather failed %s@%s: %s", away, home, exc)
+            wnote = f"weather failed: {exc}"
+    try:
+        res = npm.project_game(home, away, spread, total, season, week, wind_mph=wind)
+        npm.attach_lines(res, npm.market_lines(home, away))
+    except Exception as exc:
+        logging.getLogger("NFLPlayers").error("[NFLPlayers] %s@%s failed: %s", away, home, exc, exc_info=True)
+        return {"error": str(exc)}
+    res["wind_mph"], res["weather_note"] = wind, wnote
+    res["validation"] = npm.VALIDATION
+    return npm.strip(res)
+
+
 @app.post("/api/nfl/rush/rebuild")
 def nfl_rush_rebuild(refresh: bool = True):
     import nfl_rush_model as nr
