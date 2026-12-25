@@ -401,6 +401,15 @@ def _transcript(video_id: str) -> tuple[list[dict] | None, str | None]:
 
 
 _DICT: set | None = None
+# team / city words that are also surnames (DeeJay "Dallas", "Houston", "Denver"…) — full-name match only
+_CITY_WORDS = {"arizona", "atlanta", "baltimore", "buffalo", "carolina", "chicago", "cincinnati", "cleveland", "dallas",
+               "denver", "detroit", "green", "houston", "indianapolis", "jacksonville", "kansas", "vegas", "angeles",
+               "miami", "minnesota", "england", "orleans", "york", "philadelphia", "pittsburgh", "francisco",
+               "seattle", "tampa", "tennessee", "washington", "bay", "city", "charlotte", "jets", "giants", "rams",
+               "chargers", "eagles", "bears", "lions", "packers", "vikings", "saints", "falcons", "panthers",
+               "buccaneers", "cowboys", "commanders", "cardinals", "seahawks", "niners", "chiefs", "raiders",
+               "broncos", "bills", "dolphins", "patriots", "ravens", "steelers", "browns", "bengals", "colts",
+               "texans", "titans", "jaguars", "boston", "austin", "jordan", "carter", "james", "london"}
 
 
 def _dict_words() -> set:
@@ -480,10 +489,34 @@ def _player_index(slate_teams: set, ctx: dict) -> tuple[dict, dict]:
               "green", "jackson", "thomas", "harris", "wilson", "taylor", "walker", "robinson", "mitchell", "campbell",
               "carter", "evans", "watson", "henry", "rice", "love", "price", "waddle", "metcalf"}
     firsts = {n.split()[0] for n in full if n.split()}
-    common |= _dict_words()
+    dw = _dict_words()
+    common |= dw | _CITY_WORDS
+    common |= {k for k in last if k.endswith("s") and k[:-1] in dw}      # "downs", "brooks", "jacobs"…
     # a last name that is also someone's first name ("Chase" Brown vs Ja'Marr "Chase") is ambiguous → full name only
     uniq = {k: v[0] for k, v in last.items() if len(v) == 1 and k not in common and k not in firsts}
-    return full, uniq
+    # ambiguous last names → need a first-name-like word right before them (captions garble first names:
+    # "DeAndre Swift" for D'Andre Swift, "Matt Golden" for Matthew Golden)
+    amb = defaultdict(list)
+    for n, p in full.items():
+        parts = n.split()
+        if len(parts) >= 2 and parts[-1] not in uniq:
+            amb[parts[-1]].append((parts[0], p))
+    return full, uniq, dict(amb)
+
+
+_STOP = {"and", "the", "a", "an", "to", "of", "in", "for", "on", "but", "or", "so", "if", "is", "was", "he", "his",
+         "with", "that", "at", "by", "it", "be", "as", "from", "then", "than", "like", "just", "now", "get", "got",
+         "uh", "um", "you", "your", "we", "our", "they", "their", "have", "had", "has", "do", "did", "not", "no",
+         "yes", "yeah", "okay", "ok", "this", "these", "those", "what", "who", "when", "where", "why", "how",
+         "all", "any", "more", "most", "very", "really", "big", "good", "great", "new", "old", "way", "out", "up"}
+
+
+def _first_like(said: str, first: str) -> bool:
+    import difflib
+    if len(said) < 2 or said in _STOP:
+        return False
+    return said == first or (len(said) >= 3 and (first.startswith(said) or said.startswith(first))) or \
+        difflib.SequenceMatcher(None, said, first).ratio() >= 0.75
 
 
 def _windows(sn: list[dict], sec: float = 30.0) -> list[dict]:
@@ -501,7 +534,7 @@ def _windows(sn: list[dict], sec: float = 30.0) -> list[dict]:
 
 
 def fetch_creators(now: datetime, slate_teams: set, ctx: dict, health: Health, max_age_h: int = 72) -> list[dict]:
-    full, uniq = _player_index(slate_teams, ctx)
+    full, uniq, amb = _player_index(slate_teams, ctx)
     full_re = {n: re.compile(r"\b" + re.escape(n) + r"\b") for n in full}
     last_re = {n: re.compile(r"\b" + re.escape(n) + r"\b") for n in uniq}
     videos = []
@@ -539,6 +572,11 @@ def fetch_creators(now: datetime, slate_teams: set, ctx: dict, health: Health, m
                     for n, rx in last_re.items():
                         if n not in full_tokens and rx.search(txt) and uniq[n]["name"] not in hit:
                             hit[uniq[n]["name"]] = uniq[n]
+                    toks = txt.split()
+                    for i in range(1, len(toks)):
+                        for first, p in amb.get(toks[i], []):
+                            if p["name"] not in hit and _first_like(toks[i - 1], first):
+                                hit[p["name"]] = p
                     if not hit:
                         continue
                     low = " " + w["x"].lower() + " "

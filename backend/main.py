@@ -7100,7 +7100,15 @@ def nfl_players(home: str, away: str, spread: float, total: Optional[float] = No
     if kickoff:
         try:
             from weather import get_game_weather
-            w = get_game_weather(_FULL.get(home, home), kickoff, sport="nfl")
+            # nfl_quarters._FULL maps full name → abbr; weather needs the full name.  Passing the abbr made
+            # weather.py substring-match ("chi" → Arrowhead, "ne" → Raymond James) or find no stadium (27 teams)
+            # — bug found 2026-12-25.
+            _abbr_full = {v: k for k, v in _FULL.items()}
+            if home not in _abbr_full:
+                raise ValueError(f"unknown home team abbreviation {home!r} — cannot locate stadium")
+            w = get_game_weather(_abbr_full[home], kickoff, sport="nfl")
+            if w.get("error"):
+                logging.getLogger("NFLPlayers").warning("[NFLPlayers] weather error %s: %s", home, w["error"])
             if not w.get("is_dome"):
                 precip, temp = w.get("precipitation_prob_pct"), w.get("temperature_f")
             if wind is None:
