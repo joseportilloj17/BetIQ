@@ -4077,28 +4077,15 @@ def _run_credit_tripwire() -> dict:
                 _dcfg = _tw_json.load(_cf)
             _email_cfg = _dcfg.get("email", {})
             if _email_cfg.get("enabled") and _email_cfg.get("smtp_user"):
-                import smtplib
-                from email.mime.text import MIMEText
-                smtp_host = _email_cfg.get("smtp_host", "smtp.gmail.com")
-                smtp_port = _email_cfg.get("smtp_port", 587)
-                smtp_user = _email_cfg["smtp_user"]
-                smtp_pass = _email_cfg.get("smtp_pass") or os.environ.get("SMTP_PASS", "")
-                to_addr = _email_cfg.get("to", smtp_user)
-                if smtp_pass:
-                    msg = MIMEText(body, "plain", "utf-8")
-                    msg["Subject"] = subject
-                    msg["From"] = smtp_user
-                    msg["To"] = to_addr
-                    with smtplib.SMTP(smtp_host, smtp_port, timeout=30) as server:
-                        server.starttls()
-                        server.login(smtp_user, smtp_pass)
-                        server.send_message(msg)
-                    result["email_sent"] = True
-                    print(f"[CreditTripwire] Alert email sent to {to_addr}")
+                # via delivery.send_email → Message-ID recorded, Reply-To +betiq, reply-command footer
+                from researcher.delivery import send_email as _tw_send
+                _tw_res = _tw_send(subject, body, kind="credit_tripwire", suggest=["status", "logs app"])
+                result["email_sent"] = bool(_tw_res.get("sent"))
+                if not _tw_res.get("sent"):
+                    result["email_note"] = _tw_res.get("error") or _tw_res.get("reason")
+                    print(f"[CreditTripwire] email not sent: {result['email_note']}")
                 else:
-                    result["email_sent"] = False
-                    result["email_note"] = "SMTP_PASS not set"
-                    print("[CreditTripwire] SMTP_PASS not set — email skipped")
+                    print(f"[CreditTripwire] Alert email sent to {_tw_res.get('to')}")
         except Exception as _email_exc:
             result["email_error"] = str(_email_exc)
             print(f"[CreditTripwire] Email error: {_email_exc}")
@@ -5329,6 +5316,28 @@ def _loop(interval_mins: int, auto_retrain: bool):
         except Exception as _exc:
             print(f"[Scheduler] ERROR in pre-kickoff refresh: {_exc}")
 
+        # Email command poller watchdog (separate launchd process com.betiq.emailcmd): alert once when its
+        # heartbeat is >15 min old or reports failure; recovery clears the flag.
+        try:
+            _hb_path = os.path.join(os.path.dirname(__file__), "..", "data", "email_cmd", "heartbeat.json")
+            if os.path.exists(_hb_path):
+                import json as _json_hb
+                _hb = _json_hb.load(open(_hb_path))
+                _hb_age = (datetime.now(timezone.utc) - datetime.fromisoformat(_hb["at"])).total_seconds() / 60
+                _hb_bad = _hb_age > 15 or not _hb.get("ok")
+                if _hb_bad and not _scheduler_state.get("email_poller_alert"):
+                    _msg = f"email command poller: heartbeat {_hb_age:.0f} min old, ok={_hb.get('ok')}, err={_hb.get('error')}"
+                    _scheduler_state["email_poller_alert"] = _msg
+                    logger.warning("[Scheduler] ALERT: %s", _msg)
+                    from pipeline_health import record_run as _rec_hb
+                    _rec_hb("email_cmd_poller", errors=1, error_details=_msg)
+                elif not _hb_bad and _scheduler_state.get("email_poller_alert"):
+                    _scheduler_state.pop("email_poller_alert", None)
+                    from pipeline_health import record_run as _rec_hb
+                    _rec_hb("email_cmd_poller", rows_written=1)
+        except Exception as _exc:
+            logger.warning("[Scheduler] email poller watchdog error: %s", _exc)
+
         # NFL daily report (researcher/nfl_daily.py): in season, 08:00 CT every day, plus refreshes at
         # 11:00 / 14:30 / 17:30 CT on days with a game still to kick off after that slot (inactives, late news).
         # Alerts (state flag + pipeline_health error) when the build fails or a REQUIRED source failed.
@@ -5499,7 +5508,8 @@ def _loop(interval_mins: int, auto_retrain: bool):
                     except Exception:
                         pass
                     from researcher.delivery import send_email as _sc_send
-                    _sc_send(f"NFL Model Scorecard — Week {_sc_grade_week}", _sc_body)
+                    _sc_send(f"NFL Model Scorecard — Week {_sc_grade_week}", _sc_body, kind="model_scorecard",
+                         suggest=[f"report {_sc_grade_week}"])
                     print(f"[Scheduler] Scorecard email sent for W{_sc_grade_week}")
                 except Exception as _email_exc:
                     logger.error("[Scheduler] Scorecard email failed: %s\n%s", _email_exc, traceback.format_exc())
@@ -5527,7 +5537,7 @@ def _loop(interval_mins: int, auto_retrain: bool):
                 else:
                     _he_subj += " — All OK"
                 from researcher.delivery import send_email as _he_send
-                _he_send(_he_subj, _he_body)
+                _he_send(_he_subj, _he_body, kind="health", suggest=["health", "status"])
                 _scheduler_state["last_health_email"] = today_ct
                 print(f"[Scheduler] Daily health email sent: {len(_he_summary)} pipelines, "
                       f"{len(_he_bad)} with issues")

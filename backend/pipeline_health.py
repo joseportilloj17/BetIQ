@@ -135,7 +135,7 @@ def _fire_alert(pipeline: str, rows: int, errors: int, details: str | None,
         if details:
             body += f"Details: {details[:500]}\n"
         body += f"\nTimestamp: {datetime.now(timezone.utc).isoformat()}"
-        send_email(subj, body)
+        send_email(subj, body, kind=pipeline)
     except Exception as exc:
         logger.warning("[pipeline_health] Email alert failed: %s", exc)
 

@@ -135,8 +135,13 @@ def _summarize_brief(md_text: str, max_chars: int = _SMS_CHAR_LIMIT) -> str:
     return summary
 
 
-def send_email(subject: str, body_md: str, cfg: dict = None) -> dict:
-    """Send brief via email (SMTP)."""
+def send_email(subject: str, body_md: str, cfg: dict = None, kind: str | None = None,
+               suggest: list | None = None) -> dict:
+    """Send brief / alert via email (SMTP).
+
+    Every message gets a Message-ID recorded for the email command channel (replies are matched against it),
+    Reply-To = <user>+betiq@ so replies reach the inbound poller, and a footer of reply commands relevant to
+    `kind` (pipeline / alert type) plus any `suggest` extras."""
     cfg = cfg or _load_config()
     email_cfg = cfg.get("email", {})
 
@@ -154,11 +159,23 @@ def send_email(subject: str, body_md: str, cfg: dict = None) -> dict:
         return {"sent": False, "reason": "email credentials not configured"}
 
     content = body_md if mode == "full" else _summarize_brief(body_md)
+    mid = None
+    try:
+        from email_cmd import mailer as _em
+        content += "\n" + _em.footer(kind, suggest)
+    except Exception as _fe:
+        logger.warning("[delivery] reply-command footer unavailable: %s", _fe)
 
+    from email.utils import make_msgid
+    mid = make_msgid(domain="betiq.local")
     msg = MIMEMultipart("alternative")
     msg["Subject"] = subject
     msg["From"] = smtp_user
     msg["To"] = to_addr
+    msg["Message-ID"] = mid
+    msg["X-BetIQ-Outbound"] = kind or "email"
+    _local, _, _dom = smtp_user.partition("@")
+    msg["Reply-To"] = f"{_local}+betiq@{_dom}"
     msg.attach(MIMEText(content, "plain", "utf-8"))
 
     try:
@@ -167,6 +184,11 @@ def send_email(subject: str, body_md: str, cfg: dict = None) -> dict:
             server.login(smtp_user, smtp_pass)
             server.send_message(msg)
         logger.info("[delivery] Email sent to %s", to_addr)
+        try:
+            from email_cmd import store as _es
+            _es.record_sent(mid, kind or "email")
+        except Exception as _se:
+            logger.warning("[delivery] could not record Message-ID for reply matching: %s", _se)
         return {"sent": True, "to": to_addr, "mode": mode, "chars": len(content)}
     except Exception as exc:
         logger.error("[delivery] Email failed: %s", exc)

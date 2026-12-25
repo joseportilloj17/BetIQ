@@ -12163,6 +12163,53 @@ def researcher_run(game_date: str = Query(None)):
     return summary
 
 
+@app.get("/api/ops/health-block")
+def ops_health_block(hours: int = 24):
+    """Pipeline health text + rows (read for the email command channel; the poller never opens historical.db)."""
+    import json as _json
+    from pipeline_health import format_health_email_block, get_health_summary
+    out = {"text": format_health_email_block(hours), "summary": get_health_summary(hours)}
+    hb = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "email_cmd", "heartbeat.json")
+    if os.path.exists(hb):
+        try:
+            out["email_poller"] = _json.load(open(hb))
+            out["text"] += f"\n  Email command poller: last poll {out['email_poller'].get('at', '?')[:19]}Z " \
+                           f"ok={out['email_poller'].get('ok')}\n"
+        except Exception as exc:
+            logging.getLogger("Ops").warning("[Ops] unreadable poller heartbeat: %s", exc)
+    return out
+
+
+_NFL_MODEL_REBUILD: dict = {"running": False}
+
+
+@app.post("/api/nfl/model/rebuild")
+def nfl_model_rebuild():
+    """Run the weekly NFL model rebuild (quarters + rush + player) now, in a thread (same job as the Tue/Wed
+    scheduler slot).  Poll GET /api/nfl/model/rebuild."""
+    import threading
+    if _NFL_MODEL_REBUILD.get("running"):
+        return {"error": "already running", **_NFL_MODEL_REBUILD}
+
+    def _job():
+        import nfl_player_model as npm
+        _NFL_MODEL_REBUILD.update(running=True, started=datetime.utcnow().isoformat(), result=None, error=None)
+        try:
+            _NFL_MODEL_REBUILD["result"] = npm.weekly_rebuild()
+        except Exception as exc:
+            logging.getLogger("NFLRebuild").error("[NFLRebuild] manual rebuild failed: %s", exc, exc_info=True)
+            _NFL_MODEL_REBUILD["error"] = str(exc)
+        finally:
+            _NFL_MODEL_REBUILD["running"] = False
+    threading.Thread(target=_job, daemon=True, name="NFLModelRebuildManual").start()
+    return {"started": True, "note": "≈3–5 min; poll GET /api/nfl/model/rebuild"}
+
+
+@app.get("/api/nfl/model/rebuild")
+def nfl_model_rebuild_status():
+    return _NFL_MODEL_REBUILD
+
+
 @app.post("/api/nfl/daily-report/run")
 def nfl_daily_report_run():
     """Build the NFL daily report now (background thread; poll GET /api/nfl/daily-report)."""
