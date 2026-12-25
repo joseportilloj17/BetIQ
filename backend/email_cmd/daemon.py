@@ -67,6 +67,17 @@ def _command_line(msg) -> str:
     return subj
 
 
+def _request_text(msg) -> str:
+    """The new part of the email: drop quoted history (> lines, 'On … wrote:', our footer)."""
+    out = []
+    for ln in _body_text(msg).splitlines():
+        s = ln.strip()
+        if s.startswith(">") or re.match(r"^On .+wrote:\s*$", s) or s == "—" or s.startswith("Reply to run a command"):
+            break
+        out.append(ln.rstrip())
+    return "\n".join(out).strip()[:8000]
+
+
 def _validate(name: str, args: list):
     """Arg checks before a confirmation code is issued (so a code is never minted for a bad command)."""
     if name == "restart" and (not args or args[0].lower() not in commands.SERVICES):
@@ -123,6 +134,21 @@ def handle(M, num: bytes, cfg: dict, sent: set):
         store.mark(key, gm, "rejected:sender")
         store.log({**base, "event": "REJECTED", "reason": f"sender auth [{path}]: {why}"})
         log.warning("REJECTED sender-auth [%s] %s From=%s : %s", path, mid, msg.get("From"), why)
+        return
+    # 4a. session mode: queue the email for the interactive BetIQ Claude Code session (no token, no auto-reply)
+    if cfg["mode"] == "session":
+        C.QUEUE.mkdir(parents=True, exist_ok=True)
+        item = {"id": f"{int(time.time())}_{gm or abs(hash(mid))}", "from": msg.get("From"), "auth_path": path,
+                "subject": auth.redact_subject(auth.subject_of(msg)), "body": _request_text(msg),
+                "message_id": mid, "references": msg.get("References"), "received": received.isoformat(),
+                "reply_to_ours": bool(refs & sent)}
+        tmp = C.QUEUE / f".{item['id']}.tmp"
+        tmp.write_text(json.dumps(item))
+        tmp.rename(C.QUEUE / f"{item['id']}.json")          # atomic: watcher never sees a partial file
+        M.store(num, "+FLAGS", "\\Seen")
+        store.mark(key, gm, "queued")
+        store.log({**base, "event": "QUEUED", "auth_path": path, "queue_id": item["id"]})
+        log.info("QUEUED %s for BetIQ session (%s)", item["id"], path)
         return
     # 4. token — silent on failure
     scope = auth.token_scope(auth.subject_of(msg), cfg)
@@ -233,7 +259,7 @@ def main():
         try:
             if not (cfg["user"] and cfg["password"]):
                 raise RuntimeError("mail credentials missing (delivery_config smtp_user / SMTP_PASS)")
-            if not cfg["read_token"] and not cfg["write_hash"]:
+            if cfg["mode"] != "session" and not cfg["read_token"] and not cfg["write_hash"]:
                 raise RuntimeError("no tokens configured (EMAILCMD_READ_TOKEN / EMAILCMD_WRITE_TOKEN_HASH)")
             n = poll_once(cfg)
             fails = 0
