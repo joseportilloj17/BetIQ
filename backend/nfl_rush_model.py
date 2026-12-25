@@ -443,11 +443,21 @@ def active_backs(team: str, season: int, week: int) -> tuple[list[dict], list[st
     return listed, notes
 
 
+# Sleeper / ESPN team codes → nflverse.  Sleeper writes the Rams as "LAR" (nflverse "LA"), so before this map
+# every Rams injury was ignored by the rush + player models (Adams/Nacua on IR still projected; found 2026-12-25).
+_TEAM_ALIAS = {"LAR": "LA", "WSH": "WAS", "JAC": "JAX", "LVR": "LV", "OAK": "LV", "SD": "LAC", "STL": "LA"}
+
+
+def _team_code(t: str | None) -> str | None:
+    return _TEAM_ALIAS.get(t, t) if t else t
+
+
 def _inj_status(inj: dict, name: str, team: str):
     k = _norm(name)
+    team = _team_code(team)
     for key, v in inj.items():
         if _norm(key) == k or _norm(v.get("name", "")) == k:
-            if not v.get("team") or v.get("team") == team:
+            if not v.get("team") or _team_code(v.get("team")) == team:
                 return v.get("status") or v.get("injury_status")
     return None
 

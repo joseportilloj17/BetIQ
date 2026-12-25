@@ -37,7 +37,7 @@ def _headers(msg) -> dict:
     for k, v in msg.items():
         v = " ".join(str(v).split())
         if k.lower() == "subject":
-            v = auth.redact_subject(v)
+            v = auth.redact_subject(auth.subject_of(msg))
         h.setdefault(k, []).append(v)
     return h
 
@@ -62,7 +62,7 @@ def _command_line(msg) -> str:
         if s.startswith(">") or re.match(r"^On .+wrote:$", s) or s.startswith("—") or s.startswith("--"):
             break
         return s
-    subj = auth.TOKEN_RE.sub("", msg.get("Subject", ""))
+    subj = auth.TOKEN_RE.sub("", auth.subject_of(msg))
     subj = re.sub(r"^\s*((re|fwd?):\s*)+", "", subj, flags=re.I).strip()
     return subj
 
@@ -102,7 +102,7 @@ def handle(M, num: bytes, cfg: dict, sent: set):
         return
     to_all = " ".join(msg.get_all("To", []) + msg.get_all("Cc", []) + msg.get_all("Delivered-To", [])).lower()
     refs = set((msg.get("In-Reply-To", "") + " " + msg.get("References", "")).split())
-    relevant = cfg["cmd_address"].lower() in to_all or bool(refs & sent) or bool(auth.TOKEN_RE.search(msg.get("Subject", "")))
+    relevant = cfg["cmd_address"].lower() in to_all or bool(refs & sent) or bool(auth.TOKEN_RE.search(auth.subject_of(msg)))
     if not relevant:
         store.mark(key, gm, "irrelevant")
         return
@@ -125,7 +125,7 @@ def handle(M, num: bytes, cfg: dict, sent: set):
         log.warning("REJECTED sender-auth [%s] %s From=%s : %s", path, mid, msg.get("From"), why)
         return
     # 4. token — silent on failure
-    scope = auth.token_scope(msg.get("Subject", ""), cfg)
+    scope = auth.token_scope(auth.subject_of(msg), cfg)
     if not scope:
         store.mark(key, gm, "rejected:token")
         store.log({**base, "event": "REJECTED", "reason": "missing/invalid token", "auth_path": path})
@@ -187,7 +187,7 @@ def handle(M, num: bytes, cfg: dict, sent: set):
             mailer.reply(cfg, msg, commands.cmd_ask([], cfg))
             return
         _validate(name, args)
-        code = store.new_pending(name, args, mid, msg.get("Subject", ""))
+        code = store.new_pending(name, args, mid, auth.redact_subject(auth.subject_of(msg)))
         store.mark(key, gm, f"pending:{name}")
         store.log({**base, "event": "PENDING", "command": name, "args": args, "code_issued": True})
         mailer.reply(cfg, msg, f"Confirm: {name} {' '.join(args)}\n\nReply within {C.CONFIRM_TTL_MIN} min with the "

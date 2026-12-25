@@ -69,8 +69,8 @@ def send(cfg: dict, to: str, subject: str, body: str, in_reply_to: str | None = 
 
 def reply(cfg: dict, orig, body: str, full: str | None = None, subject_prefix: str = "") -> str:
     """Threaded reply: lead with the answer, truncate for phone, attach full output as .txt."""
-    from email_cmd.auth import redact_subject
-    subj = redact_subject(orig.get("Subject", "")).replace("[BETIQ:***]", "").strip()
+    from email_cmd.auth import redact_subject, subject_of
+    subj = " ".join(redact_subject(subject_of(orig)).replace("[BETIQ:***]", "").split())
     subj = subject_prefix + (subj if subj.lower().startswith("re:") else f"Re: {subj}")
     full = full if full is not None else body
     att = None

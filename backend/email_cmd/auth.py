@@ -88,5 +88,14 @@ def token_scope(subject: str, cfg: dict) -> str | None:
     return scope
 
 
+def subject_of(msg) -> str:
+    """Decoded Subject (RFC 2047 encoded-words, folded lines) — tokens must be found in the decoded text."""
+    from email.header import decode_header, make_header
+    try:
+        return " ".join(str(make_header(decode_header(msg.get("Subject", "") or ""))).split())
+    except Exception:
+        return " ".join((msg.get("Subject", "") or "").split())
+
+
 def redact_subject(subject: str) -> str:
     return TOKEN_RE.sub("[BETIQ:***]", subject or "")

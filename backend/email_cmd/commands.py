@@ -46,20 +46,24 @@ def _week_arg(args) -> int:
 def cmd_status(args, cfg):
     lines = []
     try:
-        h = _api("GET", "/api/health", timeout=15)
+        h = _api("GET", "/api/health", timeout=45)
         ok = h.get("version_match")
         lines.append(f"Server: UP · commit {h.get('git_commit_running')} · version_match={ok}"
                      + (" · ⚠️ DIRTY TREE" if h.get("working_tree_dirty") else ""))
         dbh = h.get("db_write_health") or {}
         if dbh:
             lines.append(f"DB writes: {json.dumps(dbh)[:200]}")
+    except requests.exceptions.Timeout:
+        lines.insert(0, "Server: UP but SLOW — /api/health did not answer within 45 s (busy?). Retry `status`.")
     except Exception as e:
         lines.insert(0, f"Server: DOWN or unreachable ({e})")
     out = subprocess.run(["launchctl", "list"], capture_output=True, text=True, timeout=10).stdout
     for ln in out.splitlines():
         if "com.betiq." in ln:
             pid, code, label = ln.split("\t")
-            lines.append(f"{label}: {'running pid ' + pid if pid != '-' else 'NOT running'} · last exit {code}")
+            periodic = label in ("com.betiq.heartbeat", "com.betiq.amcycle")
+            state = f"running pid {pid}" if pid != "-" else ("idle (periodic job)" if periodic else "NOT running")
+            lines.append(f"{label}: {state} · last exit {code}")
     # DB integrity: bets.db quick_check read-only (≈350MB); historical.db (7GB) → last nightly maintenance result
     try:
         t0 = time.time()
@@ -71,9 +75,10 @@ def cmd_status(args, cfg):
         lines.append(f"bets.db quick_check FAILED: {e}")
     try:
         ph = _api("GET", "/api/ops/health-block", timeout=30)["summary"]
-        db = next((p for p in ph if p["pipeline"] == "db_backup"), None)
-        if db:
-            lines.append(f"historical.db: nightly maintenance/backup {db['status']} (last {str(db['last_run'])[:16]})")
+        for nm in ("nightly_maintenance", "db_backup"):
+            db = next((p for p in ph if p["pipeline"] == nm), None)
+            if db:
+                lines.append(f"{nm}: {db['status']} (last {str(db['last_run'] or 'none in 24h')[:16]})")
         bad = [p for p in ph if any(k in p["status"] for k in ("DOWN", "DEGRADED", "STALE"))]
         lines.append(f"Pipelines: {len(ph)} tracked, {len(bad)} not OK" + (": " + ", ".join(
             f"{p['pipeline']}={p['status']}" for p in bad[:8]) if bad else ""))
