@@ -518,7 +518,8 @@ def market_lines(home: str, away: str) -> dict:
     con = sqlite3.connect(f"file:{os.path.join(_ROOT, 'data', 'historical.db')}?mode=ro", uri=True)
     try:
         q = pd.read_sql(f"""SELECT fetched_at, bookmaker, market_key, player_name, description, price, point, over_under
-                           FROM player_props WHERE sport_key='americanfootball_nfl' AND home_team=? AND away_team=?
+                           FROM player_props WHERE sport_key='americanfootball_nfl' AND game_date >= date('now','-2 day')
+                             AND home_team=? AND away_team=?
                              AND market_key IN ({','.join('?' * len(_MKTS))})""",
                         con, params=(inv.get(home, home), inv.get(away, away), *_MKTS))
     finally:
