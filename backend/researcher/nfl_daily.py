@@ -47,6 +47,8 @@ _CT = ZoneInfo("America/Chicago")
 _UA = {"User-Agent": "Mozilla/5.0 (BetIQ daily report)"}
 _ESPN = "https://site.api.espn.com/apis/site/v2/sports/football/nfl"
 _ESPN_TO_NFLVERSE = {"LAR": "LA", "WSH": "WAS"}
+_BROWSER_UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) "
+                             "Chrome/120.0 Safari/537.36", "Accept-Language": "en-US,en;q=0.9"}
 
 STATUS: dict = {"running": False}
 
@@ -541,7 +543,8 @@ def fetch_creators(now: datetime, slate_teams: set, ctx: dict, health: Health, m
     for ch in _channels("nfl"):
         name = ch.get("name")
         if not ch.get("channel_id"):
-            health.fail(f"YouTube: {name}", "no channel_id configured", required=False)
+            if not ch.get("x_handle"):   # X-only creators are handled by fetch_x
+                health.fail(f"YouTube: {name}", "no channel_id or x_handle configured", required=False)
             continue
         try:
             feed = _rss(ch["channel_id"])
@@ -603,6 +606,61 @@ def fetch_creators(now: datetime, slate_teams: set, ctx: dict, health: Health, m
         note = f"{len(recent)} videos ≤{max_age_h}h, {n_tx} transcripts"
         health.ok(f"YouTube: {name}", len(recent), latest.isoformat() if latest else None, note, required=False)
     return videos
+
+
+# ───────────────────────────── 5b. X (Twitter) creators ─────────────────────────────
+def fetch_x(now: datetime, slate_teams: set, ctx: dict, health: Health, max_age_h: int = 72) -> list[dict]:
+    """Creators with an `x_handle` in youtube_channels.json, via X's public embed timeline
+    (syndication.twitter.com — no key).  That feed can lag the live profile; newest-post age is reported."""
+    full, uniq, amb = _player_index(slate_teams, ctx)
+    out = []
+    for ch in _channels("nfl"):
+        hdl = ch.get("x_handle")
+        if not hdl:
+            continue
+        src = f"X: @{hdl}"
+        cache = os.path.join(_OUT, f"x_{hdl}.json")
+        cached = json.load(open(cache)) if os.path.exists(cache) else None
+        cache_note = ""
+        if cached and time.time() - cached["fetched"] < 3 * 3600:      # X embed feed rate-limits (HTTP 429)
+            ents = cached["entries"]
+            cache_note = f" (cached {_age(datetime.fromtimestamp(cached['fetched'], timezone.utc), now)})"
+        else:
+            try:
+                r = requests.get(f"https://syndication.twitter.com/srv/timeline-profile/screen-name/{hdl}",
+                                 headers=_BROWSER_UA, timeout=20)
+                if r.status_code != 200:
+                    raise RuntimeError(f"HTTP {r.status_code}")
+                m = re.search(r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>', r.text, re.S)
+                if not m:
+                    raise RuntimeError("embed page has no timeline data")
+                ents = json.loads(m.group(1))["props"]["pageProps"]["timeline"]["entries"]
+                os.makedirs(_OUT, exist_ok=True)
+                json.dump({"fetched": time.time(), "entries": ents}, open(cache, "w"))
+            except Exception as e:
+                if not cached:
+                    health.fail(src, f"timeline unavailable ({e})", required=False)
+                    continue
+                logger.warning("[nfl_daily] X %s refresh failed (%s) — using cache", hdl, e)
+                ents = cached["entries"]
+                cache_note = f" (refresh failed: {e}; using cache from {_age(datetime.fromtimestamp(cached['fetched'], timezone.utc), now)})"
+        tw = [e["content"]["tweet"] for e in ents if e.get("content", {}).get("tweet")]
+        for t in tw:
+            t["_dt"] = datetime.strptime(t["created_at"], "%a %b %d %H:%M:%S %z %Y")
+        tw.sort(key=lambda t: t["_dt"], reverse=True)
+        newest = tw[0]["_dt"] if tw else None
+        recent = [t for t in tw if t["_dt"] >= now - timedelta(hours=max_age_h)]
+        for t in recent:
+            txt = " " + _norm(t.get("full_text", "")) + " "
+            names = [full[n]["name"] for n in full if re.search(r"\b" + re.escape(n) + r"\b", txt)]
+            names += [uniq[n]["name"] for n in uniq if re.search(r"\b" + re.escape(n) + r"\b", txt) and uniq[n]["name"] not in names]
+            out.append({"source": src, "text": t.get("full_text", ""), "created": t["_dt"].isoformat(),
+                        "url": f"https://x.com/{hdl}/status/{t.get('id_str')}", "players": names})
+        stale = newest is None or newest < now - timedelta(days=30)
+        health.ok(src, len(recent), newest.isoformat() if newest else None,
+                  f"{len(recent)} posts ≤{max_age_h}h; newest post {_age(newest, now)}"
+                  + (" — account looks DORMANT (embed feed may lag)" if stale else "") + cache_note, required=False)
+    return out
 
 
 # ───────────────────────────── 6. headlines ─────────────────────────────
@@ -709,6 +767,7 @@ def build(now: datetime | None = None) -> dict:
         H.ok("Open-Meteo weather", wx_ok, note=f"{wx_ok} outdoor games, window kickoff→+3.5h")
 
     rep["creators"] = fetch_creators(now, slate_teams, ctx, H) if ctx else []
+    rep["x_posts"] = fetch_x(now, slate_teams, ctx, H) if ctx else []
     try:
         rep["headlines"] = fetch_headlines(now)
         H.ok("ESPN NFL news", len(rep["headlines"]), required=False)
@@ -888,6 +947,11 @@ def to_markdown(rep: dict) -> str:
             star = f"★ peak {m['peak']:.2f} · " if m.get("peak") else ""
             chap = f" · §{m['chapter']}" if m.get("chapter") else ""
             L.append(f"- {star}[{ts}]({v['url']}&t={m['t']}s){chap} **{who}**{tag}\n  “{m['quote']}”")
+    if rep.get("x_posts"):
+        L.append("\n### X posts (last 72h)")
+        for x in rep["x_posts"]:
+            who = f" **{', '.join(x['players'])}**" if x["players"] else ""
+            L.append(f"- [{x['source']} · {_ct(_ts(x['created']))}]({x['url']}){who}: “{x['text'][:400]}”")
     L.append("\n---\n## Headlines (ESPN, last 36h)")
     for h in rep["headlines"]:
         L.append(f"- [{h['headline']}]({h['url']}) — {_ct(_ts(h['published']))}")
