@@ -529,6 +529,34 @@ def _outcome_range(stat_type: str, position: str, mean: float | None, line: floa
         return None, None
 
 
+# Market-anchored outcome range (user framing 2026-12-28: the trustworthy range is the market's).
+# analysis/nfl_prop_calibration.py found the MARKET is the calibrated distribution (stacking our P → weight ≈ 0), and
+# smooth gamma shapes mis-cover the low tail (near-zero games).  So the range is EMPIRICAL: 10th/90th percentile of
+# actual ÷ main line, by stat × main-line tercile, fit on 2026 W2–10 main lines (pre-kick); held-out W11–15 coverage
+# inside [10,90]: pass_yds 82%, rush_yds 78%, receptions 88%, rec_yds 90% (zeros make low tails wide).
+# (line_lo, line_hi, ratio_p10, ratio_p90).  Refit each season.
+_MKT_RANGE = {"pass_yds": [[-1, 212.5, 0.572, 1.467],
+    [212.5, 236.17, 0.559, 1.383],
+    [236.17, 1000000000.0, 0.647, 1.426]], "rec_yds": [[-1, 16.5, 0.0, 4.533],
+    [16.5, 35.5, 0.0, 2.983],
+    [35.5, 1000000000.0, 0.229, 1.974]], "receptions": [[-1, 1.5, 0.0, 2.667],
+    [1.5, 3.5, 0.0, 1.714],
+    [3.5, 1000000000.0, 0.364, 1.556]], "rush_yds": [[-1, 16.5, 0.0, 5.036],
+    [16.5, 39.5, 0.164, 2.329],
+    [39.5, 1000000000.0, 0.43, 1.623]]}
+
+
+def _market_range(stat_type: str, main_line: float | None):
+    """Market-anchored 80% outcome range for a player-stat, keyed to the MAIN line (alt rows use the main line)."""
+    rows = _MKT_RANGE.get(stat_type)
+    if not rows or main_line is None or main_line <= 0:
+        return None, None
+    for lo_l, hi_l, r10, r90 in rows:
+        if lo_l < main_line <= hi_l:
+            return round(main_line * r10, 1), round(main_line * r90, 1)
+    return None, None
+
+
 def _normal_cdf(x: float) -> float:
     """Standard normal CDF via erf."""
     from math import erf
@@ -1118,13 +1146,20 @@ def build_lab_props(season: int | None = None,
                         else:
                             median = round(c_mean, 1)
 
+                main_line = next((pp.get("prop_line") for pp in ppreds if pp["stat_type"] == p["stat_type"]
+                                  and pp.get("line_depth") in ("main", "stale_main", None) and pp.get("prop_line")),
+                                 p.get("prop_line") if p.get("line_depth") in ("main", "stale_main", None) else None)
+                mk_lo, mk_hi = _market_range(p["stat_type"], main_line)
                 rng_lo, rng_hi = _outcome_range(p["stat_type"], p.get("position") or "", p.get("adjusted_mean") or c_mean,
                                                 p.get("prop_line"), adj_p_over)
                 stats.append({
                     "stat_type": p["stat_type"],
                     "label": _STAT_LABELS.get(p["stat_type"], p["stat_type"]),
-                    "range_lo": rng_lo,      # 10th pct of the P(over) distribution
-                    "range_hi": rng_hi,      # 90th pct
+                    "range_lo": rng_lo,      # OUR distribution 10th pct (not calibrated far from market)
+                    "range_hi": rng_hi,      # OUR 90th pct
+                    "mkt_range_lo": mk_lo,   # market-anchored 80% outcome range (calibrated, see _MKT_RANGE)
+                    "mkt_range_hi": mk_hi,
+                    "main_line": main_line,
                     "prop_line": p.get("prop_line"),
                     "over_price": p.get("prop_over_price"),
                     "under_price": p.get("prop_under_price"),

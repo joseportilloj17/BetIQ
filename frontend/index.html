@@ -11394,7 +11394,7 @@ function renderNflLabTable(keepLimit) {
     <th style="padding:6px 4px;text-align:left">Team</th>
     <th style="padding:6px 4px;text-align:left">Stat</th>
     <th style="padding:6px 4px;text-align:right">Proj</th>
-    <th style="padding:6px 4px;text-align:center" title="80% range of outcomes (10th–90th percentile) from the same distribution that gives P(over): shifted gamma for yardage, NegBin for receptions / pass TDs. NOT yet calibrated: 2026 graded lines show this distribution is overconfident where our projection is far from the market (e.g. main-line P≥90% → 38–43% actual). Trust it only where P(over) is within ~10pp of Mkt Impl.">Range <span style="font-weight:400;color:var(--muted);font-size:10px">10–90%</span></th>
+    <th style="padding:6px 4px;text-align:center" title="80% range of outcomes (10th–90th pct). TOP = market-anchored range: actual ÷ main line percentiles fit on 2026 W2–10, held-out W11–15 coverage 78–90% — the calibrated range (the market is the calibrated distribution; stacking our projection added nothing, analysis/nfl_prop_calibration.py). BOTTOM (grey) = our projection distribution, overconfident when far from the market. ≈ = our P(over) within 5pp of the market (we agree; the price is fair).">Range <span style="font-weight:400;color:var(--muted);font-size:10px">10–90% mkt / ours</span></th>
     <th style="padding:6px 4px;text-align:right">Line</th>
     <th style="padding:6px 4px;text-align:right">P(over) <span style="font-weight:400;color:var(--muted);font-size:10px">γ</span></th>
     <th style="padding:6px 4px;text-align:right">Mkt Impl</th>
@@ -11405,18 +11405,17 @@ function renderNflLabTable(keepLimit) {
 
   // 80% outcome range; line position inside the range shown as a small marker (◂ near low end, ▸ near high end)
   const rangeCell = r => {
-    if (r.range_lo == null || r.range_hi == null) return '—';
-    // calibration (2026 graded): distribution overconfident when far from market → grey + ⚠ when |P−mkt| > 10pp
-    const far = r.p_over != null && r.devigged_implied != null && Math.abs(r.p_over - r.devigged_implied) > 0.10;
     const f = v => (Math.abs(v) >= 10 ? Math.round(v) : (+v).toFixed(1).replace(/\.0$/, ''));
+    const mk = (r.mkt_range_lo != null && r.mkt_range_hi != null) ? `${f(r.mkt_range_lo)}–${f(r.mkt_range_hi)}` : '—';
     let mark = '';
-    if (r.prop_line != null && r.range_hi > r.range_lo) {
-      const pos = (r.prop_line - r.range_lo) / (r.range_hi - r.range_lo);
-      mark = pos < 0 ? ' <span title="line below the 10th percentile" style="color:var(--green)">◂</span>'
-           : pos > 1 ? ' <span title="line above the 90th percentile" style="color:var(--red)">▸</span>' : '';
+    if (r.prop_line != null && r.mkt_range_hi != null && r.mkt_range_hi > r.mkt_range_lo) {
+      mark = r.prop_line < r.mkt_range_lo ? ' <span title="line below the market 10th percentile" style="color:var(--green)">◂</span>'
+           : r.prop_line > r.mkt_range_hi ? ' <span title="line above the market 90th percentile" style="color:var(--red)">▸</span>' : '';
     }
-    const txt = `${f(r.range_lo)}–${f(r.range_hi)}${mark}`;
-    return far ? `<span style="opacity:.55" title="Projection far from market (>10pp): range not trustworthy — our distribution is overconfident here">${txt} ⚠</span>` : txt;
+    const agree = (r.p_over != null && r.devigged_implied != null && Math.abs(r.p_over - r.devigged_implied) <= 0.05)
+      ? ' <span title="Our P(over) within 5pp of the market — we agree; price is fair" style="color:var(--green)">≈</span>' : '';
+    const ours = (r.range_lo != null && r.range_hi != null) ? `${f(r.range_lo)}–${f(r.range_hi)}` : '—';
+    return `<span style="font-weight:500">${mk}</span>${mark}${agree}<br><span style="font-size:10px;color:var(--muted)" title="our projection distribution (not calibrated far from market)">ours ${ours}</span>`;
   };
   const limit = _nflLabLimit;
   for (const r of rows.slice(0, limit)) {
