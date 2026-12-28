@@ -546,6 +546,23 @@ _MKT_RANGE = {"pass_yds": [[-1, 212.5, 0.572, 1.467],
     [39.5, 1000000000.0, 0.43, 1.623]]}
 
 
+# Outcome-calibrated hit probability of an OVER at a given price, per stat (user ask 2026-12-28: pick rungs by real hit
+# rate).  Logistic on logit(1/price) + its square, fit on 2026 W2–10 graded overs (main + alt rungs, pre-kick); held-out
+# W11–15 Brier ≤ raw implied for every stat.  Replaces stored devig at alt rungs (often an assumed flat 5% margin, which
+# made every rung look equally priced).  Refit each season.
+_RUNG_CAL = {"pass_yds": [0.00846, 0.89321, -0.05563], "rec_yds": [-0.17863, 0.94249, -0.02422], "receptions": [-0.22392, 0.96343, -0.07276], "rush_yds": [-0.31487, 0.95254, -0.02557]}
+
+
+def _rung_hit_p(stat_type: str, over_price: float | None):
+    co = _RUNG_CAL.get(stat_type)
+    if co is None or not over_price or over_price <= 1.0:
+        return None
+    imp = min(max(1.0 / over_price, 0.01), 0.99)
+    x = log(imp / (1 - imp))
+    z = co[0] + co[1] * x + co[2] * x * x
+    return round(1.0 / (1.0 + exp(-z)), 4)
+
+
 def _market_range(stat_type: str, main_line: float | None):
     """Market-anchored 80% outcome range for a player-stat, keyed to the MAIN line (alt rows use the main line)."""
     rows = _MKT_RANGE.get(stat_type)
@@ -1160,6 +1177,7 @@ def build_lab_props(season: int | None = None,
                     "mkt_range_lo": mk_lo,   # market-anchored 80% outcome range (calibrated, see _MKT_RANGE)
                     "mkt_range_hi": mk_hi,
                     "main_line": main_line,
+                    "hit_p_cal": _rung_hit_p(p["stat_type"], p.get("prop_over_price")),   # outcome-calibrated P(over) at this price
                     "prop_line": p.get("prop_line"),
                     "over_price": p.get("prop_over_price"),
                     "under_price": p.get("prop_under_price"),
