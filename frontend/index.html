@@ -11394,6 +11394,7 @@ function renderNflLabTable(keepLimit) {
     <th style="padding:6px 4px;text-align:left">Team</th>
     <th style="padding:6px 4px;text-align:left">Stat</th>
     <th style="padding:6px 4px;text-align:right">Proj</th>
+    <th style="padding:6px 4px;text-align:center" title="80% range of outcomes (10th–90th percentile) from the same distribution that gives P(over): shifted gamma for yardage, NegBin for receptions / pass TDs. 1 in 5 games lands outside it.">Range <span style="font-weight:400;color:var(--muted);font-size:10px">10–90%</span></th>
     <th style="padding:6px 4px;text-align:right">Line</th>
     <th style="padding:6px 4px;text-align:right">P(over) <span style="font-weight:400;color:var(--muted);font-size:10px">γ</span></th>
     <th style="padding:6px 4px;text-align:right">Mkt Impl</th>
@@ -11402,6 +11403,18 @@ function renderNflLabTable(keepLimit) {
     <th style="padding:6px 4px;text-align:center">Inj</th>
   </tr></thead><tbody>`;
 
+  // 80% outcome range; line position inside the range shown as a small marker (◂ near low end, ▸ near high end)
+  const rangeCell = r => {
+    if (r.range_lo == null || r.range_hi == null) return '—';
+    const f = v => (Math.abs(v) >= 10 ? Math.round(v) : (+v).toFixed(1).replace(/\.0$/, ''));
+    let mark = '';
+    if (r.prop_line != null && r.range_hi > r.range_lo) {
+      const pos = (r.prop_line - r.range_lo) / (r.range_hi - r.range_lo);
+      mark = pos < 0 ? ' <span title="line below the 10th percentile" style="color:var(--green)">◂</span>'
+           : pos > 1 ? ' <span title="line above the 90th percentile" style="color:var(--red)">▸</span>' : '';
+    }
+    return `${f(r.range_lo)}–${f(r.range_hi)}${mark}`;
+  };
   const limit = _nflLabLimit;
   for (const r of rows.slice(0, limit)) {
     const edge = r._edge;
@@ -11414,6 +11427,7 @@ function renderNflLabTable(keepLimit) {
       <td style="padding:5px 4px;color:var(--muted)">${r.team || ''}${r.opponent ? ' v ' + r.opponent : ''}</td>
       <td style="padding:5px 4px">${statLabel[r.stat_type] || r.stat_type}</td>
       <td style="padding:5px 4px;text-align:right;font-weight:500">${hasProj ? r.consensus_mean.toFixed(1) : '<span style="color:var(--muted)" title="No forward prediction stored for this player/line yet">—</span>'}</td>
+      <td style="padding:5px 4px;text-align:center;color:var(--muted);white-space:nowrap">${rangeCell(r)}</td>
       <td style="padding:5px 4px;text-align:right">${r.prop_line != null ? r.prop_line.toFixed(1) : '—'}</td>
       <td style="padding:5px 4px;text-align:right">${pctFmt(r.p_over)}${r.p_over_lognormal != null && r.p_over_gamma != null ? '<br><span style="color:var(--muted);font-size:10px">ln ' + pctFmt(r.p_over_lognormal) + '</span>' : ''}</td>
       <td style="padding:5px 4px;text-align:right">${pctFmt(r.devigged_implied)}</td>

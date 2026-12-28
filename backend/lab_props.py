@@ -487,6 +487,48 @@ def _recalc_p_over(mean: float, sd: float, line: float,
         return None
 
 
+def _outcome_range(stat_type: str, position: str, mean: float | None, line: float | None,
+                   p_over: float | None, q_lo: float = 0.10, q_hi: float = 0.90):
+    """10th–90th percentile of the SAME distribution that produces the displayed P(over):
+    yardage → shifted gamma (cv + v1.2 base rate, as p_over_line_gamma_shifted);
+    counts (receptions, pass TDs) → NegBin centred on the projection, dispersion solved so that
+    P(X > line) equals the displayed P(over) (falls back to var = 1.5×mean when no line/P).
+    Returns (lo, hi) or (None, None)."""
+    try:
+        if not mean or mean <= 0:
+            return None, None
+        from scipy import stats as sps
+        if stat_type in ("receptions", "pass_tds"):
+            def nb(var):
+                r = mean ** 2 / (var - mean)
+                return r, r / (r + mean)
+            var = mean * 1.5
+            if line is not None and p_over is not None and 0.01 < p_over < 0.99:
+                lo_v, hi_v = mean * 1.0001, mean * 25
+                f = lambda v: 1 - sps.nbinom.cdf(int(line // 1), *nb(v)) - p_over
+                if f(lo_v) * f(hi_v) < 0:          # P(over) rises/falls monotonically with dispersion here
+                    for _ in range(60):
+                        mid = (lo_v + hi_v) / 2
+                        if f(lo_v) * f(mid) <= 0:
+                            hi_v = mid
+                        else:
+                            lo_v = mid
+                    var = (lo_v + hi_v) / 2
+            r, pp = nb(var)
+            return float(sps.nbinom.ppf(q_lo, r, pp)), float(sps.nbinom.ppf(q_hi, r, pp))
+        from nfl_interim_dispersion import (get_interim_cv, get_v12_base_rate, gamma_params_shifted,
+                                            load_cached_params, load_v12_base_rates)
+        load_cached_params()
+        load_v12_base_rates()
+        cv = get_interim_cv(stat_type, position, mean, use_v12=True)
+        br = get_v12_base_rate(stat_type, position)
+        a_, sc = gamma_params_shifted(mean, cv, br)
+        return round(float(sps.gamma.ppf(q_lo, a=a_, scale=sc)), 1), round(float(sps.gamma.ppf(q_hi, a=a_, scale=sc)), 1)
+    except Exception as exc:
+        logger.warning("[LabProps] outcome range failed %s %s: %s", stat_type, mean, exc)
+        return None, None
+
+
 def _normal_cdf(x: float) -> float:
     """Standard normal CDF via erf."""
     from math import erf
@@ -1076,9 +1118,13 @@ def build_lab_props(season: int | None = None,
                         else:
                             median = round(c_mean, 1)
 
+                rng_lo, rng_hi = _outcome_range(p["stat_type"], p.get("position") or "", p.get("adjusted_mean") or c_mean,
+                                                p.get("prop_line"), adj_p_over)
                 stats.append({
                     "stat_type": p["stat_type"],
                     "label": _STAT_LABELS.get(p["stat_type"], p["stat_type"]),
+                    "range_lo": rng_lo,      # 10th pct of the P(over) distribution
+                    "range_hi": rng_hi,      # 90th pct
                     "prop_line": p.get("prop_line"),
                     "over_price": p.get("prop_over_price"),
                     "under_price": p.get("prop_under_price"),
