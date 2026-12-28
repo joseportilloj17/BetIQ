@@ -576,6 +576,7 @@ def market_lines(home: str, away: str) -> dict:
     import sqlite3
     from nfl_quarters import _FULL
     inv = {v: k for k, v in _FULL.items()}
+    inv["LA"] = inv["LAR"]   # nflverse 'LA' vs nfl_quarters 'LAR' — Rams games had NO market lines before (2026-12-28)
     con = sqlite3.connect(f"file:{os.path.join(_ROOT, 'data', 'historical.db')}?mode=ro", uri=True)
     try:
         q = pd.read_sql("""SELECT fetched_at, bookmaker, market_key, player_name, description, price, point, over_under

@@ -7104,6 +7104,7 @@ def nfl_players(home: str, away: str, spread: float, total: Optional[float] = No
             # weather.py substring-match ("chi" → Arrowhead, "ne" → Raymond James) or find no stadium (27 teams)
             # — bug found 2026-12-25.
             _abbr_full = {v: k for k, v in _FULL.items()}
+            _abbr_full["LA"] = _abbr_full["LAR"]   # nflverse 'LA' vs nfl_quarters 'LAR' (Rams)
             if home not in _abbr_full:
                 raise ValueError(f"unknown home team abbreviation {home!r} — cannot locate stadium")
             w = get_game_weather(_abbr_full[home], kickoff, sport="nfl")
