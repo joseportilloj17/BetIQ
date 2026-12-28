@@ -462,6 +462,34 @@ def _inj_status(inj: dict, name: str, team: str):
     return None
 
 
+def _fill_in_warnings(backs: list[dict], team: str) -> list[str]:
+    """Flag (not fix) the known failure mode: a listed back whose only games for this team (≤2) all came
+    while the lead back was absent — his EWMA share is a fill-in role and dilutes the starter on renormalisation
+    (MNF 2026-12-28: Pacheco's lone DET game = Gibbs out → Gibbs 12.3 car vs line 20.5).  A general fix tested
+    worse on 2026 (analysis/nfl_rb_share_fix_test.py), so this is a confidence flag for the reader."""
+    try:
+        P = _ensure()["P"]
+        known = [b for b in backs if b.get("hist_n")]
+        if not known:
+            return []
+        lead = max(known, key=lambda b: b.get("hist_share") or 0)
+        lk = _norm(lead["name"]) + "|" + team
+        tp = P[P.team == team]
+        lead_games = set(tp[(tp.key == lk) & (tp.offense_snaps > 0)].game_id)
+        out = []
+        for b in backs:
+            if b is lead or not b.get("hist_n") or b["hist_n"] > 2:
+                continue
+            g = set(tp[(tp.key == _norm(b["name"]) + "|" + team) & (tp.offense_snaps > 0)].game_id)
+            if g and not (g & lead_games):
+                out.append(f"LOW CONFIDENCE: {b['name']}'s {len(g)} game(s) for {team} all came with {lead['name']} absent — "
+                           f"his share ({b['share']:.0%}) is a fill-in role; {lead['name']}'s carries likely under-projected")
+        return out
+    except Exception as exc:
+        logger.warning("nfl_rush: fill-in warning check failed: %s", exc)
+        return []
+
+
 def _shares(backs: list[dict], season: int, team: str) -> tuple[list[dict], bool]:
     """Share = carry-share history (snap panel, zeros included) renormalised over actives; depth-rank prior only
     for backs with no history on this team.  Returns (backs, role_change) where role_change = last game's
@@ -513,6 +541,7 @@ def project_game(home: str, away: str, spread: float, total: float | None, seaso
         backs, role_change = _shares(backs, season, team)
         if role_change:
             notes.append("lead back from last game is out → wider share uncertainty")
+        notes += _fill_in_warnings(backs, team)
         for b in backs:
             b["p_ypc"] = _state_val(st["p_ypc"], b["id"], season, mdl["lgy"], carry=0.8)
         sim = simulate_team(feats, backs, pools, k=k, seed=sum(map(ord, team)) * 100 + week, conc=10.0 if role_change else 25.0)
