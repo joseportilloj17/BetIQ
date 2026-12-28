@@ -211,6 +211,13 @@ def build(fit_through: int | None = None) -> dict:
     P["key"] = P.nk + "|" + P.team
     P["h_share"], st_share = _ew(P, "key", "share", "one", 0.08, alpha=0.3, carry=0.5, w0=1.0)
     st_n = P.groupby("key").size().clip(upper=8).to_dict()
+    # Snap% × targets-per-on-field-opportunity (validated 2026-12-28: beats h_share on targets MAE in 2024
+    # [untouched, pre-registered] −0.031 [−0.039,−0.024], 2025 −0.031, 2026 −0.035; analysis/nfl_snaprate_2024_check.py).
+    # snap EWMA keyed player|team (role on THIS team); rate EWMA keyed player (carries across teams → additions).
+    P["opp_pl"] = P.offense_pct.fillna(0) * P.att
+    lg_srate = float(P[P.season <= fit_through].tg.sum() / max(P[P.season <= fit_through].opp_pl.sum(), 1e-9))
+    P["h_snap"], st_snap = _ew(P, "key", "offense_pct", "one", 0.4, alpha=0.3, carry=0.5, w0=1.0)
+    P["h_srate"], st_srate = _ew(P, "nk", "tg", "opp_pl", lg_srate, alpha=0.3, carry=0.8, w0=20.0)
 
     rec_pool = {}
     tt = t[(t.complete_pass == 1)]
@@ -224,7 +231,7 @@ def build(fit_through: int | None = None) -> dict:
              "lg_int": lg_int, "lg_rtd": lg_rtd, "n_train_team_games": int((tg.season <= fit_through).sum())}
     states = {"team": st_team, "opp": st_opp, "cr": st_cr, "ypt": st_ypt, "td": st_td, "d_cr": st_dcr,
               "d_ypt": st_dypt, "int": st_int, "d_int": st_dint, "qb_ru": st_qbru, "rtd": st_rtd,
-              "share": st_share, "share_n": st_n}
+              "share": st_share, "share_n": st_n, "snap": st_snap, "srate": st_srate, "lg_srate": lg_srate}
     _CACHE.update({"model": model, "states": states, "tg": tg, "P": P, "t": t, "rec_pool": rec_pool, "dg": dg,
                    "qbp": qbp[["game_id", "season", "week", "posteam", "passer_player_id", "p_int"]], "di": di, "qrg": qrg,
                    "rtd": rtd[["game_id", "season", "week", "rusher_player_id", "p_rtd"]], "pa": pa,
@@ -304,7 +311,13 @@ def _target_shares(recs: list[dict], season: int, team: str) -> tuple[list[dict]
     for r in recs:
         key = _norm(r["name"]) + "|" + team
         n = int(st["share_n"].get(key, 0))
-        if n:
+        if n and key in st.get("snap", {}):
+            # validated term: snap% (this team) × targets per on-field team attempt (player, any team)
+            snap = _state_val(st["snap"], key, season, 0.4, carry=0.5, w0=1.0)
+            rate = _state_val(st["srate"], _norm(r["name"]), season, st["lg_srate"], carry=0.8, w0=20.0)
+            hs = snap * rate
+            r["snap_pct"], r["tgt_per_snap_opp"] = round(snap, 3), round(rate, 3)
+        elif n:
             hs = _state_val(st["share"], key, season, 0.08, carry=0.5, w0=1.0)
         else:
             base = _POS_PRIOR[r["pos"]]
@@ -379,6 +392,7 @@ def simulate_pass(feats: dict, recs: list[dict], qb: dict | None, k: int, seed: 
         out["players"].append({
             "id": r["id"], "name": r["name"], "pos": r["pos"], "status": r.get("status"),
             "share": round(float(r["share"]), 3), "hist_share": r.get("hist_share"), "hist_n": r.get("hist_n"),
+            "snap_pct": r.get("snap_pct"), "tgt_per_snap_opp": r.get("tgt_per_snap_opp"),
             "targets": _summ(T[:, j]), "receptions": _summ(Rj), "rec_yds": _summ(Y), "longest_rec": _summ(Lg),
             "rec_td_mean": round(float(TD.mean()), 3),
             "catch_rate": round(cr, 3), "ypt": round(ypt, 2), "p_cr_hist": round(r["p_cr"], 3),
