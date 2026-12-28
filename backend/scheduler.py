@@ -5340,7 +5340,7 @@ def _loop(interval_mins: int, auto_retrain: bool):
 
         # Live 2026 coverage rates (nfl_coverage_live: Sharp Football season-to-date man/zone per team).
         # Daily ≥09:30 CT in season; snapshot written only when the table changes.  Alerts on fetch/parse failure
-        # (page structure changed) and when the page's "Updated:" date has not moved for >10 days in season.
+        # (page structure changed) and when the page's "Updated:" date has not moved for >16 days in season.
         try:
             ct_cv = _now_ct()
             if (ct_cv.month >= 9 or ct_cv.month <= 2) and (ct_cv.hour, ct_cv.minute) >= (9, 30) \
@@ -5357,7 +5357,7 @@ def _loop(interval_mins: int, auto_retrain: bool):
                             _pu = datetime.strptime(f"{_cv['page_updated']} {ct_cv.year}", "%B %d %Y").date()
                             if _pu > ct_cv.date():
                                 _pu = _pu.replace(year=_pu.year - 1)
-                            if (ct_cv.date() - _pu).days > 10:
+                            if (ct_cv.date() - _pu).days > 16:   # weekly page; tolerate one skipped update
                                 _cv_msg = f"coverage source not updated since {_cv['page_updated']} ({(ct_cv.date() - _pu).days} days)"
                         except ValueError as _pe:
                             logger.warning("[Scheduler] coverage page date unparsed %r: %s", _cv.get("page_updated"), _pe)
