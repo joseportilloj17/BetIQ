@@ -11377,7 +11377,7 @@ function renderNflLadders(el, data) {
   let h = `<div style="font-size:11px;color:var(--muted);margin-bottom:8px">NFL · S${data.season} W${data.week} · ${groups.length} ladders · OVER side ·
     <b>Hit P</b> = outcome-calibrated P(over) at that price (fit 2026 W2–10 graded overs, held-out W11–15 ≤ raw implied Brier; stored alt devig often assumed a flat 5% margin) ·
     <b>EV</b> = Hit P × price − 1 (the margin you pay; ≥0 = fair or better) · <b>Step</b> = going one rung LOWER: +hit P for −EV.
-    <span style="color:var(--green)">★ sweet spot</span>: one rung lower buys ≥8pp more hit P for ≤2pp EV.
+    <span style="color:var(--green)">★ best EV</span> = highest calibrated EV on the ladder · 🛡 safe = highest hit P within 2pp EV of the best (steadier result for ~no extra cost).
     A higher hit rate does not make a −EV rung profitable over many bets — it trades variance for margin.</div>`;
   for (const g of groups) {
     const blendOK = g.st === 'receptions';
@@ -11390,6 +11390,12 @@ function renderNflLadders(el, data) {
         <th style="text-align:right;padding:3px">Our P</th><th style="text-align:right;padding:3px">EV</th><th style="text-align:right;padding:3px">Win pays /$1</th>
         <th style="text-align:right;padding:3px">Step ↓ (ΔP / ΔEV)</th></tr></thead><tbody>`;
     const R = g.rungs;
+    // per-ladder picks: ★ best calibrated EV; 🛡 highest hit P whose EV is within 2pp of the best
+    const evOf = r => { const P = r.hit_p_cal ?? r.devigged_implied; return P == null ? null : P * r.over_price - 1; };
+    const evs = R.map(evOf); const okIdx = evs.map((e, k) => e == null ? null : k).filter(k => k != null);
+    const bestI = okIdx.length ? okIdx.reduce((a, k) => evs[k] > evs[a] ? k : a, okIdx[0]) : -1;
+    const safeI = bestI < 0 ? -1 : okIdx.filter(k => evs[k] >= evs[bestI] - 0.02)
+                    .reduce((a, k) => ((R[k].hit_p_cal ?? 0) > (R[a].hit_p_cal ?? 0) ? k : a), bestI);
     for (let i = 0; i < R.length; i++) {
       const r = R[i], P = r.hit_p_cal ?? r.devigged_implied, ev = P != null ? P * r.over_price - 1 : null;
       let step = '', star = '';
@@ -11397,8 +11403,10 @@ function renderNflLadders(el, data) {
       if (i > 0 && P != null && loP != null) {
         const lo = R[i - 1], dP = loP - P, dEV = (loP * lo.over_price - 1) - ev;
         step = `+${(dP * 100).toFixed(0)}pp / ${dEV >= 0 ? '+' : ''}${(dEV * 100).toFixed(1)}pp`;
-        if (dP >= 0.08 && dEV >= -0.02) star = ' <span style="color:var(--green)" title="one rung lower: ≥8pp more hit P for ≤2pp EV">★</span>';
       }
+      if (i === bestI) star += ' <span style="color:var(--green)" title="best calibrated EV on this ladder">★ best EV</span>';
+      if (i === safeI && safeI !== bestI) star += ' <span title="safest rung within 2pp EV of the best">🛡 safe</span>';
+      else if (i === safeI) star += ' <span title="also the safest rung within 2pp of best EV">🛡</span>';
       const isMain = r.line_depth === 'main' || r.line_depth === 'stale_main';
       const blend = blendOK && isMain && r.p_over != null && P != null ? 0.45 * r.p_over + 0.55 * P : null;
       const evc = ev == null ? 'var(--muted)' : ev >= 0 ? 'var(--green)' : ev > -0.05 ? 'var(--text)' : 'var(--red)';
