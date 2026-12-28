@@ -11394,7 +11394,7 @@ function renderNflLabTable(keepLimit) {
     <th style="padding:6px 4px;text-align:left">Team</th>
     <th style="padding:6px 4px;text-align:left">Stat</th>
     <th style="padding:6px 4px;text-align:right">Proj</th>
-    <th style="padding:6px 4px;text-align:center" title="80% range of outcomes (10th–90th percentile) from the same distribution that gives P(over): shifted gamma for yardage, NegBin for receptions / pass TDs. 1 in 5 games lands outside it.">Range <span style="font-weight:400;color:var(--muted);font-size:10px">10–90%</span></th>
+    <th style="padding:6px 4px;text-align:center" title="80% range of outcomes (10th–90th percentile) from the same distribution that gives P(over): shifted gamma for yardage, NegBin for receptions / pass TDs. NOT yet calibrated: 2026 graded lines show this distribution is overconfident where our projection is far from the market (e.g. main-line P≥90% → 38–43% actual). Trust it only where P(over) is within ~10pp of Mkt Impl.">Range <span style="font-weight:400;color:var(--muted);font-size:10px">10–90%</span></th>
     <th style="padding:6px 4px;text-align:right">Line</th>
     <th style="padding:6px 4px;text-align:right">P(over) <span style="font-weight:400;color:var(--muted);font-size:10px">γ</span></th>
     <th style="padding:6px 4px;text-align:right">Mkt Impl</th>
@@ -11406,6 +11406,8 @@ function renderNflLabTable(keepLimit) {
   // 80% outcome range; line position inside the range shown as a small marker (◂ near low end, ▸ near high end)
   const rangeCell = r => {
     if (r.range_lo == null || r.range_hi == null) return '—';
+    // calibration (2026 graded): distribution overconfident when far from market → grey + ⚠ when |P−mkt| > 10pp
+    const far = r.p_over != null && r.devigged_implied != null && Math.abs(r.p_over - r.devigged_implied) > 0.10;
     const f = v => (Math.abs(v) >= 10 ? Math.round(v) : (+v).toFixed(1).replace(/\.0$/, ''));
     let mark = '';
     if (r.prop_line != null && r.range_hi > r.range_lo) {
@@ -11413,7 +11415,8 @@ function renderNflLabTable(keepLimit) {
       mark = pos < 0 ? ' <span title="line below the 10th percentile" style="color:var(--green)">◂</span>'
            : pos > 1 ? ' <span title="line above the 90th percentile" style="color:var(--red)">▸</span>' : '';
     }
-    return `${f(r.range_lo)}–${f(r.range_hi)}${mark}`;
+    const txt = `${f(r.range_lo)}–${f(r.range_hi)}${mark}`;
+    return far ? `<span style="opacity:.55" title="Projection far from market (>10pp): range not trustworthy — our distribution is overconfident here">${txt} ⚠</span>` : txt;
   };
   const limit = _nflLabLimit;
   for (const r of rows.slice(0, limit)) {
