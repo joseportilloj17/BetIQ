@@ -5338,6 +5338,42 @@ def _loop(interval_mins: int, auto_retrain: bool):
         except Exception as _exc:
             logger.warning("[Scheduler] email poller watchdog error: %s", _exc)
 
+        # Live 2026 coverage rates (nfl_coverage_live: Sharp Football season-to-date man/zone per team).
+        # Daily ≥09:30 CT in season; snapshot written only when the table changes.  Alerts on fetch/parse failure
+        # (page structure changed) and when the page's "Updated:" date has not moved for >10 days in season.
+        try:
+            ct_cv = _now_ct()
+            if (ct_cv.month >= 9 or ct_cv.month <= 2) and (ct_cv.hour, ct_cv.minute) >= (9, 30) \
+                    and _scheduler_state.get("nfl_coverage_live_day") != today_ct:
+                _scheduler_state["nfl_coverage_live_day"] = today_ct
+                from pipeline_health import record_run as _rec_cv
+                try:
+                    import nfl_coverage_live as _ncl
+                    _cv = _ncl.snapshot()
+                    _scheduler_state["nfl_coverage_live_last"] = _cv
+                    _cv_msg = None
+                    if _cv.get("page_updated"):
+                        try:
+                            _pu = datetime.strptime(f"{_cv['page_updated']} {ct_cv.year}", "%B %d %Y").date()
+                            if _pu > ct_cv.date():
+                                _pu = _pu.replace(year=_pu.year - 1)
+                            if (ct_cv.date() - _pu).days > 10:
+                                _cv_msg = f"coverage source not updated since {_cv['page_updated']} ({(ct_cv.date() - _pu).days} days)"
+                        except ValueError as _pe:
+                            logger.warning("[Scheduler] coverage page date unparsed %r: %s", _cv.get("page_updated"), _pe)
+                    if _cv_msg:
+                        logger.warning("[Scheduler] %s", _cv_msg)
+                        _rec_cv("nfl_coverage_live", rows_written=int(_cv["changed"]), errors=1, error_details=_cv_msg)
+                    else:
+                        _rec_cv("nfl_coverage_live", rows_written=int(_cv["changed"]))
+                    print(f"[Scheduler] Coverage live: changed={_cv['changed']} page_updated={_cv.get('page_updated')} league_man={_cv['league_man']}%")
+                except Exception as _e_cv:
+                    logger.error("[Scheduler] coverage live snapshot failed: %s", _e_cv)
+                    _scheduler_state["nfl_coverage_live_alert"] = str(_e_cv)
+                    _rec_cv("nfl_coverage_live", errors=1, error_details=f"fetch/parse failed: {_e_cv}")
+        except Exception as _exc:
+            logger.error("[Scheduler] ERROR scheduling coverage live: %s", _exc)
+
         # NFL daily report (researcher/nfl_daily.py): in season, 08:00 CT every day, plus refreshes at
         # 11:00 / 14:30 / 17:30 CT on days with a game still to kick off after that slot (inactives, late news).
         # Alerts (state flag + pipeline_health error) when the build fails or a REQUIRED source failed.

@@ -12211,6 +12211,20 @@ def nfl_model_rebuild_status():
     return _NFL_MODEL_REBUILD
 
 
+@app.get("/api/nfl/coverage-live")
+def nfl_coverage_live_view():
+    """Latest live 2026 team coverage snapshot (Sharp Football, season-to-date) with league-relative columns,
+    plus week-over-week changes when ≥2 snapshots exist."""
+    import nfl_coverage_live as ncl
+    t, meta = ncl.latest()
+    if t is None:
+        return {"error": "no coverage snapshot yet"}
+    d = ncl.weekly_changes()
+    return {"meta": meta, "teams": t.round(2).to_dict(orient="records"),
+            "changes": None if d is None else d.round(2).to_dict(orient="records"),
+            "note": "Season-to-date, source definitions ≠ NGS/PFF — compare league-relative (_rel) values only."}
+
+
 @app.post("/api/nfl/daily-report/run")
 def nfl_daily_report_run():
     """Build the NFL daily report now (background thread; poll GET /api/nfl/daily-report)."""
