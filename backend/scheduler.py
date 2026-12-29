@@ -5338,6 +5338,20 @@ def _loop(interval_mins: int, auto_retrain: bool):
         except Exception as _exc:
             logger.warning("[Scheduler] email poller watchdog error: %s", _exc)
 
+        # Disk-space guard: the disk filled on 2026-12-28 (safe_migrate copies) and DB commits failed.
+        # Alert (once per CT day) when free space on the data volume drops below 10 GB.
+        try:
+            import shutil as _sh_disk
+            _free_gb = _sh_disk.disk_usage(os.path.dirname(os.path.abspath(__file__))).free / 1e9
+            _scheduler_state["disk_free_gb"] = round(_free_gb, 1)
+            if _free_gb < 10 and _scheduler_state.get("disk_low_alert_day") != today_ct:
+                _scheduler_state["disk_low_alert_day"] = today_ct
+                from pipeline_health import record_run as _rec_disk
+                _rec_disk("disk_space", errors=1,
+                          error_details=f"only {_free_gb:.1f} GB free — DB writes fail at 0; check data/backups, checkpoints/")
+        except Exception as _exc:
+            logger.warning("[Scheduler] disk-space check error: %s", _exc)
+
         # Live 2026 coverage rates (nfl_coverage_live: Sharp Football season-to-date man/zone per team).
         # Daily ≥09:30 CT in season; snapshot written only when the table changes.  Alerts on fetch/parse failure
         # (page structure changed) and when the page's "Updated:" date has not moved for >16 days in season.

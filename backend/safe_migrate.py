@@ -48,13 +48,15 @@ def _ensure_backup_dir():
     os.makedirs(BACKUP_DIR, exist_ok=True)
 
 
-def _prune_old_backups(keep_days: int = 30):
-    """Delete backup files older than keep_days."""
+def _prune_old_backups(keep_days: int = 30, keep_max: int = 5):
+    """Delete backups older than keep_days, and keep at most keep_max newest files (each is a full bets.db copy)."""
     try:
         cutoff = datetime.now(timezone.utc).timestamp() - keep_days * 86400
-        for fname in os.listdir(BACKUP_DIR):
+        files = sorted((f for f in os.listdir(BACKUP_DIR) if f.endswith("_bets.db")
+                        and os.path.isfile(os.path.join(BACKUP_DIR, f))), reverse=True)
+        for i, fname in enumerate(files):
             fpath = os.path.join(BACKUP_DIR, fname)
-            if os.path.isfile(fpath) and os.path.getmtime(fpath) < cutoff:
+            if i >= keep_max or os.path.getmtime(fpath) < cutoff:
                 os.remove(fpath)
                 log.info(f"[safe_migrate] Pruned old backup: {fname}")
     except Exception as exc:
@@ -67,6 +69,11 @@ def _backup_if_needed(db_path: str):
     if today in _BACKUP_DONE_TODAY:
         return
     _ensure_backup_dir()
+    # On-disk guard: the in-process set resets on every server restart, which used to write a fresh
+    # full copy per restart (50 copies / 17 GB filled the disk 2026-12-28).
+    if any(f.startswith(today + "_") and f.endswith("_bets.db") for f in os.listdir(BACKUP_DIR)):
+        _BACKUP_DONE_TODAY.add(today)
+        return
     backup_name = f"{today}_{datetime.now(timezone.utc).strftime('%H-%M')}_bets.db"
     backup_path = os.path.join(BACKUP_DIR, backup_name)
     if not os.path.exists(db_path):
