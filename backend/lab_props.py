@@ -874,6 +874,7 @@ def build_lab_props(season: int | None = None,
         return {"season": season, "week": week, "games": [],
                 "players": [], "error": "No games found"}
     _apply_fixture_kickoffs(games)
+    games.sort(key=lambda g: (g["game_date"] or "", g["gametime"] or ""))   # re-sort after flex overrides
 
     # Build team → game lookup
     team_game = {}
