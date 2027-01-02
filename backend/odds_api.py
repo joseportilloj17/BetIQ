@@ -193,6 +193,20 @@ def fetch_all_fixtures(db: Session, sport_keys: list[str] | None = None) -> dict
             if existing:
                 existing.bookmakers   = event.get("bookmakers", [])
                 existing.fetched_at   = datetime.utcnow()
+                # Apply schedule changes (NFL flex to Saturday, MLB reschedules).  Previously commence_time was
+                # written on insert only, so WAS@JAX / KC@LAC (moved to Sat 2027-01-02) kept their Sunday slot.
+                _old = existing.commence_time
+                if commence is not None:
+                    _old_cmp = _old.replace(tzinfo=None) if _old is not None else None
+                    _new_cmp = commence.replace(tzinfo=None) if commence.tzinfo is None else \
+                        commence.astimezone(_utc_tz.utc).replace(tzinfo=None)
+                    if _old_cmp is None or abs((_new_cmp - _old_cmp).total_seconds()) > 60:
+                        if _old_cmp is not None:
+                            print(f"[OddsAPI] WARNING schedule change {sport_key} {event.get('away_team')} @ "
+                                  f"{event.get('home_team')}: {_old_cmp.isoformat()} -> {_new_cmp.isoformat()}Z")
+                        existing.commence_time = commence
+                        if _gd_ct:
+                            existing.game_date_ct = _gd_ct
                 if _gd_ct and not existing.game_date_ct:
                     existing.game_date_ct = _gd_ct
                 total_updated += 1

@@ -27,6 +27,51 @@ _DATA_DIR = os.path.join(_HERE, "..", "data")
 _HIST_DB = os.path.join(_DATA_DIR, "historical.db")
 _NFL_DB = os.path.join(_DATA_DIR, "nfl.db")
 
+_BETS_DB = os.path.join(_DATA_DIR, "bets.db")
+
+
+def _apply_fixture_kickoffs(games: list[dict]) -> None:
+    """Override nflverse kickoff (nfl.db snapshot, not refreshed in-season) with the Odds API fixture kickoff when
+    they differ by >30 min — flexed games (WAS@JAX, KC@LAC moved to Sat 2027-01-02) otherwise show the old Sunday
+    slot, sort wrong, and get weather for the wrong window.  Also changes game_date so same-day prop lines load."""
+    from zoneinfo import ZoneInfo
+    et = ZoneInfo("America/New_York")
+    try:
+        con = sqlite3.connect(f"file:{os.path.abspath(_BETS_DB)}?mode=ro", uri=True, timeout=10)
+        rows = con.execute("SELECT home_team, away_team, commence_time FROM fixtures "
+                           "WHERE sport_key='americanfootball_nfl' AND commence_time IS NOT NULL").fetchall()
+        con.close()
+    except Exception as exc:
+        logger.warning("[LabProps] fixture kickoff overlay unavailable: %s", exc)
+        return
+    by_teams: dict = {}
+    for home, away, ct in rows:
+        try:
+            ko = datetime.fromisoformat(str(ct).replace("Z", "+00:00").replace(" ", "T"))
+        except ValueError:
+            logger.warning("[LabProps] unparseable fixture commence_time %r", ct)
+            continue
+        if ko.tzinfo is None:
+            ko = ko.replace(tzinfo=timezone.utc)
+        by_teams.setdefault((home, away), []).append(ko)
+    for g in games:
+        home = _ABBREV_TO_FULL.get(g["home_team"]); away = _ABBREV_TO_FULL.get(g["away_team"])
+        try:
+            sched = datetime.strptime(f"{g['game_date']} {g['gametime']}", "%Y-%m-%d %H:%M").replace(tzinfo=et)
+        except (TypeError, ValueError):
+            continue
+        cands = [k for k in by_teams.get((home, away), []) if abs((k - sched).total_seconds()) < 7 * 86400]
+        if not cands:
+            continue
+        ko = min(cands, key=lambda k: abs((k - sched).total_seconds())).astimezone(et)
+        if abs((ko - sched).total_seconds()) > 1800:
+            logger.warning("[LabProps] kickoff override %s@%s: nflverse %s -> fixtures %s",
+                           g["away_team"], g["home_team"], sched.isoformat(), ko.isoformat())
+            g["game_date"] = ko.strftime("%Y-%m-%d")
+            g["gametime"] = ko.strftime("%H:%M")
+            g["weekday"] = ko.strftime("%A")
+
+
 # ── Team abbreviation ↔ full name ────────────────────────────────────────────
 
 _ABBREV_TO_FULL = {
@@ -828,6 +873,7 @@ def build_lab_props(season: int | None = None,
     if not games:
         return {"season": season, "week": week, "games": [],
                 "players": [], "error": "No games found"}
+    _apply_fixture_kickoffs(games)
 
     # Build team → game lookup
     team_game = {}
